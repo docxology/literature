@@ -49,7 +49,10 @@ The `guides/` directory contains task-oriented how-to guides for common operatio
    - Library issues
    - Summarization problems
    - Configuration issues
+   - Search and API issues
+   - Embedding generation issues
    - Performance issues
+   - Getting help
 
 ## Guide Writing Standards
 

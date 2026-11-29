@@ -10,7 +10,9 @@ Troubleshooting guide for the Literature Search and Management System.
 - [Summarization Problems](#summarization-problems)
 - [Configuration Issues](#configuration-issues)
 - [Search and API Issues](#search-and-api-issues)
+- [Embedding Generation Issues](#embedding-generation-issues)
 - [Performance Issues](#performance-issues)
+- [Getting Help](#getting-help)
 
 ## Ollama Connection Issues
 
@@ -745,7 +747,6 @@ For long-running requests (timeout > 30s), a request monitor provides periodic h
 - `Progress: X/Y generated (Xm Xs, avg: X.Xs/embedding, recent avg: X.Xs, ETA: Xh Xm)` - Periodic summary
 - Progress bar with completion percentage and ETA
 - Checkpoint saves after each successful embedding
-```
 
 ## Performance Issues
 
