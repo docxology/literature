@@ -47,6 +47,12 @@ JSON-based index of all papers in the library.
 - `venue` (str, optional): Publication venue
 - `citation_count` (int, optional): Citation count
 
+## Library Export (`library_export.json`)
+
+The JSON export includes the same entry fields as the index. Its `entries`
+field is an array, and `exported` is the timestamp for that export. Use the
+index file for library commands and the export for downstream inspection.
+
 ## Bibliography (`references.bib`)
 
 Standard BibTeX format bibliography.
@@ -117,14 +123,14 @@ Progress tracking for summarization operations.
 
 ### Summary JSON (`meta_analysis_summary.json`)
 
-```json
-{
-  "total_papers": 456,
-  "year_range": {"min": 2010, "max": 2024},
-  "sources": {"arxiv": 185, "semanticscholar": 142},
-  "keywords": {"machine learning": 45, "deep learning": 32}
-}
-```
+The `metadata` object records the generation time, paper count, year range,
+and publication rate. The `temporal` object holds publication counts by year,
+and `keywords.top_keywords` is a ranked list. Source counts are in
+`metadata_stats.sources.source_distribution` alongside venue, author,
+citation, and availability statistics in `metadata_stats`. The optional
+`pca_analysis` object holds the PCA results when available.
+
+The retained reports describe the corpus analyzed in that run. [JSON summary](../../data/output/meta_analysis_summary.json) · [Markdown report](../../data/output/meta_analysis_summary.md)
 
 ### PCA Loadings (`pca_loadings.json`)
 
