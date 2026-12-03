@@ -24,8 +24,8 @@ python3 scripts/literature_search.py --summarize  # Generate summaries
 # Show statistics
 python3 -m infrastructure.literature.core.cli library stats
 
-# List recent papers
-python3 -m infrastructure.literature.core.cli library list --limit 10
+# List library entries
+python3 -m infrastructure.literature.core.cli library list
 ```
 
 ## Directory Contents

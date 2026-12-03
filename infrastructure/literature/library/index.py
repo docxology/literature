@@ -6,9 +6,11 @@ in the library, including download status and metadata.
 from __future__ import annotations
 
 import json
+import tempfile
 from dataclasses import dataclass, field, asdict
 from datetime import datetime
 from pathlib import Path
+from stat import S_IMODE
 from typing import Dict, List, Optional, Any
 
 from infrastructure.core.exceptions import FileOperationError
@@ -390,23 +392,42 @@ class LibraryIndex:
         """Export the library to a JSON file.
         
         Args:
-            path: Output path. Defaults to library index path.
+            path: Output path. Defaults to <index_stem>_export.json beside the index.
             
         Returns:
             Path to exported file.
+
+        Raises:
+            ValueError: If the export destination is the library index.
         """
-        export_path = path or self.index_path
+        export_path = path or self.index_path.with_name(f"{self.index_path.stem}_export.json")
         
         try:
-            export_path.parent.mkdir(parents=True, exist_ok=True)
+            destination = export_path.resolve()
+            index_target = self.index_path.resolve()
+            if destination == index_target or (
+                destination.exists() and index_target.exists() and destination.samefile(index_target)
+            ):
+                raise ValueError("Export destination must differ from the library index")
+
+            destination.parent.mkdir(parents=True, exist_ok=True)
             data = {
                 "version": "1.0",
                 "exported": datetime.now().isoformat(),
                 "count": len(self._entries),
                 "entries": [entry.to_dict() for entry in self._entries.values()]
             }
-            with open(export_path, 'w', encoding='utf-8') as f:
-                json.dump(data, f, indent=2, ensure_ascii=False)
+            with tempfile.TemporaryDirectory(dir=destination.parent) as temporary:
+                staged_export = Path(temporary) / destination.name
+                with staged_export.open("w", encoding="utf-8") as stream:
+                    json.dump(data, stream, indent=2, ensure_ascii=False)
+                try:
+                    existing_mode = S_IMODE(destination.stat().st_mode)
+                except FileNotFoundError:
+                    pass
+                else:
+                    staged_export.chmod(existing_mode)
+                staged_export.replace(destination)
             logger.info(f"Exported library to {export_path}")
             return export_path
         except OSError as e:

@@ -32,8 +32,10 @@ python3 -m infrastructure.literature.core.cli search "transformers" \
 #### List
 
 ```bash
-python3 -m infrastructure.literature.core.cli library list [--limit N]
+python3 -m infrastructure.literature.core.cli library list
 ```
+
+The command displays every index entry.
 
 #### Stats
 
@@ -46,6 +48,12 @@ python3 -m infrastructure.literature.core.cli library stats
 ```bash
 python3 -m infrastructure.literature.core.cli library export [--output FILE]
 ```
+
+`list`, `stats`, and `export` use the index selected by
+`LITERATURE_LIBRARY_INDEX`. If you omit `--output`, the export is written beside
+that index as `<index_stem>_export.json`. For example, `data/library.json`
+exports to `data/library_export.json`. An explicit output must be a separate
+file. See the [export format](data-formats.md#library-export-library_exportjson).
 
 ## LLM CLI
 

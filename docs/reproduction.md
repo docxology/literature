@@ -14,22 +14,24 @@ receipt `output/reports/metadata-fixture.json` identifies the [source fixture](.
 A chart and its registry appear under `output/figures/`. The fixture uses
 invented records and does not read the repository corpus or contact services.
 
-The normal library commands honor `LITERATURE_LIBRARY_INDEX`,
-`LITERATURE_BIBTEX_FILE`, and `LITERATURE_DOWNLOAD_DIR`. For read-only
-inspection of these generated records, use:
+Use the native CLI to list, count, and export the generated records with
+the fixture paths.
 
 ```bash
-LITERATURE_LIBRARY_INDEX=output/fixture/library.json \
-LITERATURE_BIBTEX_FILE=output/fixture/references.bib \
-LITERATURE_DOWNLOAD_DIR=output/fixture/pdfs \
-LITERATURE_USE_UNPAYWALL=false \
-uv run python -m infrastructure.literature.core library list
+(
+  export LITERATURE_LIBRARY_INDEX=output/fixture/library.json
+  export LITERATURE_BIBTEX_FILE=output/fixture/references.bib
+  export LITERATURE_DOWNLOAD_DIR=output/fixture/pdfs
+  export LITERATURE_USE_UNPAYWALL=false
+  uv run python -m infrastructure.literature.core library list
+  uv run python -m infrastructure.literature.core library stats
+  uv run python -m infrastructure.literature.core library export
+)
 ```
 
-The JSON export lists entries while the index stores them by key. The native
-CLI can also report statistics or export the library. See the
-[data formats reference](reference/data-formats.md). Search, downloading,
-and summarization have independent dependencies and are outside this replay.
+The CLI writes a separate `output/fixture/library_export.json` beside the
+fixture index. The replay script prepares its own `output/fixture/export.json`.
+Both JSON exports list entries in an array. See the [data formats reference](reference/data-formats.md).
 
 ## Render with pinned Template
 
@@ -47,7 +49,9 @@ uv run --locked python scripts/pipeline/stage_03_render.py --project working/lit
 uv run --locked python scripts/pipeline/stage_04_validate.py --project working/literature
 ```
 
-A detached project worktree directly at that slot also works. Inspect
+A detached project worktree at that slot also works. Keep the checkout's
+directory name `literature` so the renderer and validator agree on the combined
+PDF filename. Inspect
 `output/pdf/literature_combined.pdf` and `output/web/index.html` inside the
 project, plus the validation and provenance receipts under `output/reports/`.
 The combined outputs should contain the local-contract discussion, source

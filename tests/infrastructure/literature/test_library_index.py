@@ -1,8 +1,10 @@
 """Tests for infrastructure/data/library_index.py"""
 import pytest
 import json
+import os
 from pathlib import Path
 from datetime import datetime
+from stat import S_IMODE
 
 from infrastructure.literature.library import LibraryIndex, LibraryEntry
 from infrastructure.literature.core import LiteratureConfig
@@ -347,6 +349,7 @@ class TestLibraryIndex:
         index = LibraryIndex(mock_config)
         index.add_entry(title="Paper 1", authors=["A"], year=2024)
         index.add_entry(title="Paper 2", authors=["B"], year=2023)
+        original = index.index_path.read_bytes()
         
         export_path = tmp_path / "export.json"
         result_path = index.export_json(export_path)
@@ -359,15 +362,55 @@ class TestLibraryIndex:
         assert len(data["entries"]) == 2
         assert data["count"] == 2
         assert "exported" in data
+        assert index.index_path.read_bytes() == original
 
     def test_export_json_default_path(self, mock_config):
-        """Test exporting to default path."""
+        """Write the default export beside the live index."""
         index = LibraryIndex(mock_config)
         index.add_entry(title="Test", authors=["A"], year=2024)
+        original = index.index_path.read_bytes()
         
         result_path = index.export_json()
         
-        assert result_path == Path(mock_config.library_index_file)
+        assert result_path == index.index_path.with_name("library_export.json")
+        assert json.loads(result_path.read_text(encoding="utf-8"))["count"] == 1
+        assert index.index_path.read_bytes() == original
+        assert len(LibraryIndex(mock_config).list_entries()) == 1
+
+    @pytest.mark.skipif(os.name != "posix", reason="Requires POSIX file modes")
+    def test_export_json_preserves_destination_mode(self, mock_config, tmp_path):
+        """Preserve a replacement's existing mode and use the umask for a new file."""
+        index = LibraryIndex(mock_config)
+        reference = tmp_path / "new-file-reference"
+        reference.touch()
+        new_export = index.export_json()
+        assert S_IMODE(new_export.stat().st_mode) == S_IMODE(reference.stat().st_mode)
+
+        explicit = tmp_path / "existing-export.json"
+        explicit.touch()
+        for mode in (0o600, 0o640):
+            explicit.chmod(mode)
+            index.export_json(explicit)
+            assert S_IMODE(explicit.stat().st_mode) == mode
+
+    @pytest.mark.parametrize("alias", ["index", "symlink", "hardlink"])
+    def test_export_json_rejects_index_destination(self, mock_config, tmp_path, alias):
+        """Keep the index intact when an output path refers to it."""
+        index = LibraryIndex(mock_config)
+        index.add_entry(title="Test", authors=["A"], year=2024)
+        original = index.index_path.read_bytes()
+        output = index.index_path
+        if alias == "symlink":
+            output = tmp_path / "linked-index.json"
+            output.symlink_to(index.index_path)
+        elif alias == "hardlink":
+            output = tmp_path / "linked-index.json"
+            output.hardlink_to(index.index_path)
+
+        with pytest.raises(ValueError, match="Export destination must differ"):
+            index.export_json(output)
+
+        assert index.index_path.read_bytes() == original
 
     def test_get_stats_empty(self, mock_config):
         """Test stats on empty library."""
