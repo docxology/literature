@@ -12,6 +12,17 @@ from .core import LiteratureSearch
 from .config import LiteratureConfig
 
 
+def _library_config() -> LiteratureConfig:
+    path_variables = (
+        "LITERATURE_LIBRARY_INDEX",
+        "LITERATURE_BIBTEX_FILE",
+        "LITERATURE_DOWNLOAD_DIR",
+    )
+    if any(os.environ.get(name) for name in path_variables):
+        return LiteratureConfig.from_env()
+    return LiteratureConfig()
+
+
 def search_command(args):
     """Handle literature search command."""
     config = LiteratureConfig()
@@ -51,9 +62,7 @@ def search_command(args):
 
 def library_list_command(args):
     """Handle library list command."""
-    # Use from_env() to respect environment variables for testing
-    config = LiteratureConfig.from_env() if any(os.environ.get(k) for k in ['LITERATURE_LIBRARY_INDEX', 'LITERATURE_BIBTEX_FILE', 'LITERATURE_DOWNLOAD_DIR']) else LiteratureConfig()
-    manager = LiteratureSearch(config)
+    manager = LiteratureSearch(_library_config())
 
     entries = manager.get_library_entries()
 
@@ -82,8 +91,7 @@ def library_list_command(args):
 
 def library_export_command(args):
     """Handle library export command."""
-    config = LiteratureConfig()
-    manager = LiteratureSearch(config)
+    manager = LiteratureSearch(_library_config())
 
     output_path = Path(args.output) if args.output else None
 
@@ -97,9 +105,7 @@ def library_export_command(args):
 
 def library_stats_command(args):
     """Handle library stats command."""
-    # Use from_env() to respect environment variables for testing
-    config = LiteratureConfig.from_env() if any(os.environ.get(k) for k in ['LITERATURE_LIBRARY_INDEX', 'LITERATURE_BIBTEX_FILE', 'LITERATURE_DOWNLOAD_DIR']) else LiteratureConfig()
-    manager = LiteratureSearch(config)
+    manager = LiteratureSearch(_library_config())
 
     stats = manager.get_library_stats()
 
@@ -190,7 +196,7 @@ def main():
     )
     export_parser.add_argument(
         "--output", "-o",
-        help="Output file path"
+        help="Output file path (default: <index_stem>_export.json beside the index)"
     )
     export_parser.set_defaults(func=library_export_command)
 
