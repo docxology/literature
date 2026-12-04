@@ -84,7 +84,7 @@ papers, stats = searcher.search(
 )
 
 print(f"Total results: {stats.total_results}")
-print(f"Sources used: {stats.sources_used}")
+print("Sources with recorded statistics:", ", ".join(stats.source_stats) or "none")
 ```
 
 ## Processing Results
