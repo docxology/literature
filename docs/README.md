@@ -27,6 +27,7 @@ Welcome to the documentation for the Literature Search and Management System. Th
 - **[Troubleshooting](guides/troubleshooting.md)** - Troubleshooting guide
 
 ### Reference
+- [Python API guides](api/README.md) for local metadata, index, and bibliography workflows.
 - **[API Reference](reference/api-reference.md)** - API documentation
 - **[CLI Reference](reference/cli-reference.md)** - Command-line interface reference
 - **[Data Formats](reference/data-formats.md)** - Data structure documentation

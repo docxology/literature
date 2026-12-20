@@ -26,6 +26,7 @@ docs/
 │   ├── llm.md
 │   ├── literature.md
 │   └── validation.md
+├── api/                   # Python API guides
 └── reference/             # Reference documentation
     ├── api-reference.md
     ├── cli-reference.md

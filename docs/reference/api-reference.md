@@ -1,6 +1,8 @@
 # API Reference
 
 API documentation for the Literature Search and Management System.
+For direct access to the index and bibliography, see the
+[local library guide](../api/local-library.md).
 
 ## LiteratureSearch
 
