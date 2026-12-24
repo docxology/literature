@@ -12,6 +12,7 @@ from typing import List, Optional, Dict, Any, TYPE_CHECKING
 from dataclasses import dataclass, field
 
 from infrastructure.core.logging_utils import get_logger, log_success
+from infrastructure.literature.core.config import LiteratureConfig
 from infrastructure.literature.library.index import LibraryEntry
 
 if TYPE_CHECKING:
@@ -55,13 +56,20 @@ class LiteratureLLMOperations:
     - Citation network analysis
     """
 
-    def __init__(self, llm_client: "LLMClient"):
+    def __init__(
+        self,
+        llm_client: "LLMClient",
+        config: Optional[LiteratureConfig] = None
+    ):
         """Initialize LLM operations with an LLM client.
 
         Args:
             llm_client: Configured LLM client for text generation.
+            config: Optional literature configuration (uses the environment
+                configuration when omitted).
         """
         self.llm_client = llm_client
+        self.config = config or LiteratureConfig.from_env()
 
     def generate_literature_review(
         self,
@@ -93,7 +101,7 @@ class LiteratureLLMOperations:
         for idx, paper in enumerate(selected_papers, 1):
             logger.debug(f"Processing paper {idx}/{len(selected_papers)}: {paper.citation_key}")
             # Try to load summary first
-            summary_path = Path("data/summaries") / f"{paper.citation_key}_summary.md"
+            summary_path = Path(self.config.summary_dir) / f"{paper.citation_key}_summary.md"
             if summary_path.exists():
                 try:
                     content = summary_path.read_text()
@@ -167,7 +175,7 @@ class LiteratureLLMOperations:
         paper_info = []
         for idx, paper in enumerate(papers, 1):
             logger.debug(f"Processing paper {idx}/{len(papers)}: {paper.citation_key}")
-            summary_path = Path("data/summaries") / f"{paper.citation_key}_summary.md"
+            summary_path = Path(self.config.summary_dir) / f"{paper.citation_key}_summary.md"
             if summary_path.exists():
                 try:
                     content = summary_path.read_text()
@@ -242,7 +250,7 @@ class LiteratureLLMOperations:
         paper_comparisons = []
         for idx, paper in enumerate(papers, 1):
             logger.debug(f"Processing paper {idx}/{len(papers)}: {paper.citation_key}")
-            summary_path = Path("data/summaries") / f"{paper.citation_key}_summary.md"
+            summary_path = Path(self.config.summary_dir) / f"{paper.citation_key}_summary.md"
             if summary_path.exists():
                 try:
                     content = summary_path.read_text()
@@ -302,7 +310,7 @@ class LiteratureLLMOperations:
         paper_gaps = []
         for idx, paper in enumerate(papers, 1):
             logger.debug(f"Processing paper {idx}/{len(papers)}: {paper.citation_key}")
-            summary_path = Path("data/summaries") / f"{paper.citation_key}_summary.md"
+            summary_path = Path(self.config.summary_dir) / f"{paper.citation_key}_summary.md"
             if summary_path.exists():
                 try:
                     content = summary_path.read_text()
@@ -359,7 +367,7 @@ class LiteratureLLMOperations:
         paper_networks = []
         for idx, paper in enumerate(papers, 1):
             logger.debug(f"Processing paper {idx}/{len(papers)}: {paper.citation_key}")
-            summary_path = Path("data/summaries") / f"{paper.citation_key}_summary.md"
+            summary_path = Path(self.config.summary_dir) / f"{paper.citation_key}_summary.md"
             if summary_path.exists():
                 try:
                     content = summary_path.read_text()

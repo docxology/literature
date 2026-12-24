@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple, TYPE_CHECKING
 
 from infrastructure.core.logging_utils import get_logger, log_header, log_success
+from infrastructure.literature.core.config import LiteratureConfig
 from infrastructure.literature.library.index import LibraryEntry
 from infrastructure.literature.sources import SearchResult
 from infrastructure.literature.summarization.core import SummarizationEngine
@@ -20,36 +21,44 @@ logger = get_logger(__name__)
 MAX_PARALLEL_SUMMARIES = int(os.environ.get("MAX_PARALLEL_SUMMARIES", "1"))
 
 
-def find_papers_needing_extraction(library_entries: List[LibraryEntry]) -> List[Tuple[SearchResult, Path]]:
+def _resolve_config(config: Optional[LiteratureConfig] = None) -> LiteratureConfig:
+    """Return the supplied config or the environment-derived default."""
+    return config if config is not None else LiteratureConfig.from_env()
+
+
+def _resolve_entry_pdf_path(entry: LibraryEntry, pdf_dir: Path) -> Optional[Path]:
+    """Locate an entry's PDF using its stored path or configured directory."""
+    if entry.pdf_path:
+        stored_path = Path(entry.pdf_path)
+        if stored_path.exists():
+            return stored_path
+    expected = pdf_dir / f"{entry.citation_key}.pdf"
+    if expected.exists():
+        return expected
+    return None
+
+
+def find_papers_needing_extraction(
+    library_entries: List[LibraryEntry],
+    config: Optional[LiteratureConfig] = None
+) -> List[Tuple[SearchResult, Path]]:
     """Find papers that need text extraction (have PDF but no extracted text).
     
     Returns:
         List of tuples (SearchResult, pdf_path) for papers needing extraction.
     """
-    extractor = TextExtractor()
+    config = _resolve_config(config)
+    extractor = TextExtractor(config=config)
+    pdf_dir = Path(config.download_dir)
     papers_needing_extraction = []
     
     for entry in library_entries:
-        # Check if PDF exists
-        pdf_path = None
-        if entry.pdf_path:
-            pdf_path = Path(entry.pdf_path)
-            if not pdf_path.is_absolute():
-                pdf_path = Path("literature") / pdf_path
-            if not pdf_path.exists():
-                pdf_path = None
-        
-        # Check expected location
-        if not pdf_path:
-            expected_pdf = Path("data/pdfs") / f"{entry.citation_key}.pdf"
-            if expected_pdf.exists():
-                pdf_path = expected_pdf
-        
+        pdf_path = _resolve_entry_pdf_path(entry, pdf_dir)
         if not pdf_path or not pdf_path.exists():
             continue
         
-        # Check if extracted text already exists
-        if extractor.has_extracted_text(entry.citation_key):
+        # Check if a fresh extracted text already exists
+        if extractor.has_extracted_text(entry.citation_key, pdf_path=pdf_path):
             continue
         
         # Convert to search result
@@ -71,32 +80,24 @@ def find_papers_needing_extraction(library_entries: List[LibraryEntry]) -> List[
     return papers_needing_extraction
 
 
-def find_papers_needing_summary(library_entries: List[LibraryEntry]) -> List[Tuple[SearchResult, Path]]:
+def find_papers_needing_summary(
+    library_entries: List[LibraryEntry],
+    config: Optional[LiteratureConfig] = None
+) -> List[Tuple[SearchResult, Path]]:
     """Find papers that need summaries (have PDF and extracted text but no summary)."""
-    extractor = TextExtractor()
+    config = _resolve_config(config)
+    extractor = TextExtractor(config=config)
+    pdf_dir = Path(config.download_dir)
+    summary_dir = Path(config.summary_dir)
     papers_needing_summary = []
     
     for entry in library_entries:
-        # Check if PDF exists
-        pdf_path = None
-        if entry.pdf_path:
-            pdf_path = Path(entry.pdf_path)
-            if not pdf_path.is_absolute():
-                pdf_path = Path("literature") / pdf_path
-            if not pdf_path.exists():
-                pdf_path = None
-        
-        # Check expected location
-        if not pdf_path:
-            expected_pdf = Path("data/pdfs") / f"{entry.citation_key}.pdf"
-            if expected_pdf.exists():
-                pdf_path = expected_pdf
-        
+        pdf_path = _resolve_entry_pdf_path(entry, pdf_dir)
         if not pdf_path or not pdf_path.exists():
             continue
         
         # Check if extracted text exists (required for summarization)
-        if not extractor.has_extracted_text(entry.citation_key):
+        if not extractor.has_extracted_text(entry.citation_key, pdf_path=pdf_path):
             logger.debug(
                 f"[{entry.citation_key}] Skipping summarization - no extracted text found. "
                 f"Run extraction step first."
@@ -104,7 +105,7 @@ def find_papers_needing_summary(library_entries: List[LibraryEntry]) -> List[Tup
             continue
         
         # Check if summary exists
-        summary_path = Path("data/summaries") / f"{entry.citation_key}_summary.md"
+        summary_path = summary_dir / f"{entry.citation_key}_summary.md"
         if summary_path.exists():
             continue
         
@@ -129,7 +130,10 @@ def find_papers_needing_summary(library_entries: List[LibraryEntry]) -> List[Tup
     return papers_needing_summary
 
 
-def get_library_analysis(library_entries: List[LibraryEntry]) -> Dict[str, int]:
+def get_library_analysis(
+    library_entries: List[LibraryEntry],
+    config: Optional[LiteratureConfig] = None
+) -> Dict[str, int]:
     """Analyze library state and return comprehensive statistics.
     
     Scans filesystem for PDFs and summaries, matches them with library entries,
@@ -150,10 +154,12 @@ def get_library_analysis(library_entries: List[LibraryEntry]) -> Dict[str, int]:
         - total_pdfs_filesystem: Total PDFs found in filesystem
         - total_summaries_filesystem: Total summaries found in filesystem
     """
+    config = _resolve_config(config)
+
     # Scan filesystem for all PDFs, extracted texts, and summaries
-    pdfs_dir = Path("data/pdfs")
-    extracted_text_dir = Path("data/extracted_text")
-    summaries_dir = Path("data/summaries")
+    pdfs_dir = Path(config.download_dir)
+    extracted_text_dir = Path(config.extracted_text_dir)
+    summaries_dir = Path(config.summary_dir)
     
     # Get all PDF citation keys from filesystem
     pdf_keys_filesystem = set()
@@ -196,24 +202,10 @@ def get_library_analysis(library_entries: List[LibraryEntry]) -> Dict[str, int]:
     for entry in library_entries:
         citation_key = entry.citation_key
         
-        # Check PDF
-        pdf_path = None
-        if entry.pdf_path:
-            pdf_path = Path(entry.pdf_path)
-            if not pdf_path.is_absolute():
-                pdf_path = Path("literature") / pdf_path
-            if not pdf_path.exists():
-                pdf_path = None
-        
-        # Check expected location
-        if not pdf_path:
-            expected_pdf = Path("data/pdfs") / f"{citation_key}.pdf"
-            if expected_pdf.exists():
-                pdf_path = expected_pdf
-        
+        pdf_path = _resolve_entry_pdf_path(entry, pdfs_dir)
         has_pdf = pdf_path is not None and pdf_path.exists()
-        has_extracted_text = (Path("data/extracted_text") / f"{citation_key}.txt").exists()
-        has_summary = (Path("data/summaries") / f"{citation_key}_summary.md").exists()
+        has_extracted_text = (extracted_text_dir / f"{citation_key}.txt").exists()
+        has_summary = (summaries_dir / f"{citation_key}_summary.md").exists()
         
         # Categorize
         if has_pdf:
@@ -270,16 +262,19 @@ def get_library_analysis(library_entries: List[LibraryEntry]) -> Dict[str, int]:
 
 
 def find_papers_needing_processing(
-    library_entries: List[LibraryEntry]
+    library_entries: List[LibraryEntry],
+    config: Optional[LiteratureConfig] = None
 ) -> Dict[str, List[LibraryEntry]]:
     """Find papers needing different types of processing."""
     from infrastructure.literature.workflow.operations.download import find_papers_needing_pdf
-    extractor = TextExtractor()
+    config = _resolve_config(config)
+    extractor = TextExtractor(config=config)
+    summary_dir = Path(config.summary_dir)
     
     return {
-        'need_pdf': find_papers_needing_pdf(library_entries),
+        'need_pdf': find_papers_needing_pdf(library_entries, config=config),
         'need_extraction': [e for e in library_entries if e.pdf_path and not extractor.has_extracted_text(e.citation_key)],
-        'need_summary': [e for e in library_entries if e.pdf_path and extractor.has_extracted_text(e.citation_key) and not Path(f"data/summaries/{e.citation_key}_summary.md").exists()]
+        'need_summary': [e for e in library_entries if e.pdf_path and extractor.has_extracted_text(e.citation_key) and not (summary_dir / f"{e.citation_key}_summary.md").exists()]
     }
 
 
@@ -296,7 +291,9 @@ def run_extract_text(workflow: "LiteratureWorkflow") -> int:
     from infrastructure.literature.workflow.workflow import LiteratureWorkflow
     
     log_header("EXTRACT TEXT FROM PDFs")
-    
+
+    config = workflow.literature_search.config
+
     # Load library entries
     library_entries = workflow.literature_search.library_index.list_entries()
     
@@ -305,7 +302,7 @@ def run_extract_text(workflow: "LiteratureWorkflow") -> int:
         return 0
     
     # Get library analysis
-    analysis = get_library_analysis(library_entries)
+    analysis = get_library_analysis(library_entries, config=config)
     
     # Display comprehensive statistics
     log_header("LIBRARY ANALYSIS")
@@ -330,20 +327,23 @@ def run_extract_text(workflow: "LiteratureWorkflow") -> int:
         return 0
     
     # Find papers needing extraction
-    papers_needing_extraction = find_papers_needing_extraction(library_entries)
+    papers_needing_extraction = find_papers_needing_extraction(
+        library_entries, config=config
+    )
     
     # Extract text
     log_header("EXTRACTING TEXT")
     logger.info(f"Processing {len(papers_needing_extraction)} papers")
     
-    extractor = TextExtractor()
+    extractor = TextExtractor(config=config)
+    extracted_text_dir = Path(config.extracted_text_dir)
     successful = 0
     failed = 0
     skipped = 0
     
     for search_result, pdf_path in papers_needing_extraction:
         citation_key = pdf_path.stem
-        extracted_path = Path("data/extracted_text") / f"{citation_key}.txt"
+        extracted_path = extracted_text_dir / f"{citation_key}.txt"
         
         success, error_msg, chars_extracted = extractor.extract_and_save(
             pdf_path=pdf_path,
@@ -403,6 +403,8 @@ def run_summarize(workflow: "LiteratureWorkflow") -> int:
     
     log_header("GENERATE SUMMARIES (FOR PAPERS WITH PDFs)")
 
+    config = workflow.literature_search.config
+
     # Load library entries
     library_entries = workflow.literature_search.library_index.list_entries()
 
@@ -412,7 +414,7 @@ def run_summarize(workflow: "LiteratureWorkflow") -> int:
         return 0
 
     # Get library analysis
-    analysis = get_library_analysis(library_entries)
+    analysis = get_library_analysis(library_entries, config=config)
 
     # Display comprehensive statistics
     log_header("LIBRARY ANALYSIS")
@@ -442,7 +444,9 @@ def run_summarize(workflow: "LiteratureWorkflow") -> int:
         return 0
 
     # Find papers needing summaries
-    papers_needing_summary = find_papers_needing_summary(library_entries)
+    papers_needing_summary = find_papers_needing_summary(
+        library_entries, config=config
+    )
 
     # Generate summaries
     log_header("GENERATING SUMMARIES")

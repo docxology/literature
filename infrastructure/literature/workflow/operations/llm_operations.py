@@ -39,7 +39,10 @@ def run_llm_operation(workflow: LiteratureWorkflow, operation: str, paper_config
     log_header(f"ADVANCED LLM OPERATION: {operation_display.upper()}")
 
     # Initialize LLM operations
-    llm_operations = LiteratureLLMOperations(workflow.summarizer.llm_client)
+    literature_config = workflow.literature_search.config
+    llm_operations = LiteratureLLMOperations(
+        workflow.summarizer.llm_client, config=literature_config
+    )
 
     # Load paper selection config
     config_path = Path(paper_config_path) if paper_config_path else Path("literature/paper_selection.yaml")
@@ -53,7 +56,9 @@ def run_llm_operation(workflow: LiteratureWorkflow, operation: str, paper_config
 
         # Create a selector that selects all papers
         from infrastructure.literature.llm.selector import PaperSelectionConfig
-        selector = PaperSelector(PaperSelectionConfig())
+        selector = PaperSelector(
+            PaperSelectionConfig(), literature_config=literature_config
+        )
 
     # Get library entries and apply selection
     library_entries = workflow.literature_search.library_index.list_entries()

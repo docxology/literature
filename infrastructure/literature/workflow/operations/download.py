@@ -2,13 +2,16 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, TYPE_CHECKING
 
 from infrastructure.core.logging_utils import get_logger, log_header, log_success
 from infrastructure.literature.workflow.workflow import LiteratureWorkflow
 from infrastructure.literature.library.index import LibraryEntry
 from infrastructure.literature.sources import SearchResult
 from infrastructure.literature.pdf.failed_tracker import FailedDownloadTracker
+
+if TYPE_CHECKING:
+    from infrastructure.literature.core.config import LiteratureConfig
 
 logger = get_logger(__name__)
 
@@ -53,17 +56,24 @@ def failed_download_to_search_result(failure_data: dict) -> SearchResult:
     )
 
 
-def get_pdf_path_for_entry(entry: LibraryEntry) -> Optional[Path]:
+def get_pdf_path_for_entry(
+    entry: LibraryEntry,
+    config: Optional["LiteratureConfig"] = None
+) -> Optional[Path]:
     """Get PDF path for a library entry."""
+    if config is None:
+        from infrastructure.literature.core.config import LiteratureConfig
+
+        config = LiteratureConfig.from_env()
+    download_dir = Path(config.download_dir)
+
     if entry.pdf_path:
         pdf_path = Path(entry.pdf_path)
-        if not pdf_path.is_absolute():
-            pdf_path = Path("literature") / pdf_path
         if pdf_path.exists():
             return pdf_path
 
     # Check expected location
-    expected_pdf = Path("data/pdfs") / f"{entry.citation_key}.pdf"
+    expected_pdf = download_dir / f"{entry.citation_key}.pdf"
     if expected_pdf.exists():
         return expected_pdf
 
@@ -73,7 +83,8 @@ def get_pdf_path_for_entry(entry: LibraryEntry) -> Optional[Path]:
 def find_papers_needing_pdf(
     library_entries: List[LibraryEntry],
     failed_tracker: Optional[FailedDownloadTracker] = None,
-    retry_failed: bool = False
+    retry_failed: bool = False,
+    config: Optional["LiteratureConfig"] = None
 ) -> List[LibraryEntry]:
     """Find library entries that need PDF downloads.
     
@@ -82,6 +93,7 @@ def find_papers_needing_pdf(
         failed_tracker: Optional failed download tracker to filter out previously failed downloads.
         retry_failed: If True, include previously failed downloads. If False and failed_tracker
                      is provided, filter out entries that have failed downloads.
+        config: Optional literature configuration used to locate downloaded PDFs.
     
     Returns:
         List of library entries that need PDF downloads.
@@ -90,7 +102,7 @@ def find_papers_needing_pdf(
     skipped_count = 0
     
     for entry in library_entries:
-        pdf_path = get_pdf_path_for_entry(entry)
+        pdf_path = get_pdf_path_for_entry(entry, config=config)
         if not pdf_path or not pdf_path.exists():
             # Check if this entry has a previously failed download
             if failed_tracker and not retry_failed and failed_tracker.is_failed(entry.citation_key):
@@ -116,6 +128,9 @@ def run_download_only(workflow: LiteratureWorkflow, retry_failed: bool = False) 
     """
     log_header("DOWNLOAD PDFs (FOR BIBLIOGRAPHY ENTRIES)")
 
+    config = workflow.literature_search.config
+    download_dir = Path(config.download_dir)
+
     # Load library entries
     library_entries = workflow.literature_search.library_index.list_entries()
 
@@ -123,7 +138,8 @@ def run_download_only(workflow: LiteratureWorkflow, retry_failed: bool = False) 
     papers_needing_pdf = find_papers_needing_pdf(
         library_entries,
         failed_tracker=workflow.failed_tracker,
-        retry_failed=retry_failed
+        retry_failed=retry_failed,
+        config=config
     )
     
     # Add failed downloads if retry requested
@@ -134,7 +150,7 @@ def run_download_only(workflow: LiteratureWorkflow, retry_failed: bool = False) 
         
         for citation_key, failure_data in failed_downloads.items():
             # Check if PDF already exists (might have been downloaded manually)
-            expected_pdf = Path("data/pdfs") / f"{citation_key}.pdf"
+            expected_pdf = download_dir / f"{citation_key}.pdf"
             if not expected_pdf.exists():
                 search_result = failed_download_to_search_result(failure_data)
                 failed_results.append((citation_key, search_result))
@@ -200,7 +216,7 @@ def run_download_only(workflow: LiteratureWorkflow, retry_failed: bool = False) 
             
             # Enhanced failure logging with full context
             error_msg = download_result.failure_message or "Unknown error"
-            expected_path = Path("data/pdfs") / f"{entry.citation_key}.pdf"
+            expected_path = download_dir / f"{entry.citation_key}.pdf"
             urls_attempted = download_result.attempted_urls or []
             source = entry.source or "unknown"
             
@@ -238,7 +254,7 @@ def run_download_only(workflow: LiteratureWorkflow, retry_failed: bool = False) 
             )
             
             error_msg = download_result.failure_message or "Unknown error"
-            expected_path = Path("data/pdfs") / f"{citation_key}.pdf"
+            expected_path = download_dir / f"{citation_key}.pdf"
             source = search_result.source or "unknown"
             
             logger.error(f"✗ Retry failed: {citation_key}")

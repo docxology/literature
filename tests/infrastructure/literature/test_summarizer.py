@@ -1818,7 +1818,7 @@ class TestThreePassSummarization:
         engine._classify_paper = Mock(return_value=mock_classification)
         
         # Create extracted text file in expected location
-        extracted_text_dir = Path("data/extracted_text")
+        extracted_text_dir = tmp_path / "extracted_text"
         extracted_text_dir.mkdir(parents=True, exist_ok=True)
         extracted_text_file = extracted_text_dir / "test.txt"
         pdf_text = "Full paper text here. " * 100  # Ensure enough text

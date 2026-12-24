@@ -405,7 +405,7 @@ class TestLibraryIndex:
             output.symlink_to(index.index_path)
         elif alias == "hardlink":
             output = tmp_path / "linked-index.json"
-            output.hardlink_to(index.index_path)
+            os.link(index.index_path, output)
 
         with pytest.raises(ValueError, match="Export destination must differ"):
             index.export_json(output)
@@ -466,14 +466,66 @@ class TestLibraryIndex:
             os.chdir(original_cwd)
 
     def test_handles_corrupt_json(self, mock_config):
-        """Test handling of corrupt JSON file."""
+        """Corrupt JSON is preserved as a backup and not silently overwritten."""
         index_path = Path(mock_config.library_index_file)
         index_path.parent.mkdir(parents=True, exist_ok=True)
-        index_path.write_text("{invalid json")
+        corrupt_content = "{invalid json"
+        index_path.write_text(corrupt_content)
         
-        # Should not raise, just start with empty index
         index = LibraryIndex(mock_config)
         assert len(index.list_entries()) == 0
+
+        backups = list(
+            index_path.parent.glob(f"{index_path.name}.corrupt-*")
+        )
+        assert len(backups) == 1
+        assert backups[0].read_text() == corrupt_content
+
+        # The corrupt source file is moved aside, so a later mutation can
+        # write a fresh index without destroying the backup.
+        index.add_entry(title="Recovered Paper", authors=["Author"], year=2024)
+        assert len(LibraryIndex(mock_config).list_entries()) == 1
+        assert backups[0].read_text() == corrupt_content
+
+    def test_save_failure_preserves_existing_index(self, mock_config, monkeypatch):
+        """A failed save leaves the previous complete index in place."""
+        from infrastructure.core.exceptions import FileOperationError
+        import json as json_module
+
+        index = LibraryIndex(mock_config)
+        index.add_entry(title="Original Paper", authors=["Author"], year=2024)
+        original = index.index_path.read_bytes()
+
+        def failing_dump(data, stream, **kwargs):
+            stream.write('{"partial": ')
+            raise OSError("disk full")
+
+        monkeypatch.setattr(json_module, "dump", failing_dump)
+
+        with pytest.raises(FileOperationError):
+            index.add_entry(title="New Paper", authors=["Other"], year=2025)
+
+        assert index.index_path.read_bytes() == original
+        leftovers = [
+            path for path in index.index_path.parent.iterdir()
+            if path.is_dir() and path.name.startswith("tmp")
+        ]
+        assert leftovers == []
+
+    def test_get_stats_uses_configured_summary_dir(self, mock_config, tmp_path):
+        """Summary counts honor the configured summary directory."""
+        summary_dir = tmp_path / "custom_summaries"
+        summary_dir.mkdir(parents=True)
+        mock_config.summary_dir = str(summary_dir)
+
+        index = LibraryIndex(mock_config)
+        key = index.add_entry(title="Paper One", authors=["Author"], year=2024)
+        (summary_dir / f"{key}_summary.md").write_text("# Summary")
+
+        stats = index.get_stats()
+
+        assert stats["summaries_generated"] == 1
+        assert stats["summary_percentage"] == 100.0
 
     def test_duplicate_key_handling(self, mock_config):
         """Test handling of potential duplicate keys."""

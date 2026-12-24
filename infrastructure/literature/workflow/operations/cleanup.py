@@ -2,17 +2,23 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import List
+from typing import List, Optional, TYPE_CHECKING
 
 from infrastructure.core.logging_utils import get_logger, log_header, log_success
 from infrastructure.literature.workflow.workflow import LiteratureWorkflow
 from infrastructure.literature.library.index import LibraryEntry
 from infrastructure.literature.workflow.operations.utils import display_file_locations
 
+if TYPE_CHECKING:
+    from infrastructure.literature.core.config import LiteratureConfig
+
 logger = get_logger(__name__)
 
 
-def find_orphaned_pdfs(library_entries: List[LibraryEntry]) -> List[LibraryEntry]:
+def find_orphaned_pdfs(
+    library_entries: List[LibraryEntry],
+    config: Optional["LiteratureConfig"] = None
+) -> List[LibraryEntry]:
     """Find PDFs that exist in filesystem but are not in library index.
     
     Creates minimal LibraryEntry objects for orphaned PDFs so they can be
@@ -21,12 +27,17 @@ def find_orphaned_pdfs(library_entries: List[LibraryEntry]) -> List[LibraryEntry
     
     Args:
         library_entries: List of existing library entries.
+        config: Optional literature configuration used to locate files.
     
     Returns:
         List of LibraryEntry objects for orphaned PDFs.
     """
-    pdfs_dir = Path("data/pdfs")
-    extracted_text_dir = Path("data/extracted_text")
+    if config is None:
+        from infrastructure.literature.core.config import LiteratureConfig
+
+        config = LiteratureConfig.from_env()
+    pdfs_dir = Path(config.download_dir)
+    extracted_text_dir = Path(config.extracted_text_dir)
     
     if not pdfs_dir.exists():
         return []
@@ -100,11 +111,15 @@ def find_orphaned_pdfs(library_entries: List[LibraryEntry]) -> List[LibraryEntry
     return orphaned_entries
 
 
-def find_orphaned_files(library_entries: List[LibraryEntry]) -> dict:
+def find_orphaned_files(
+    library_entries: List[LibraryEntry],
+    config: Optional["LiteratureConfig"] = None
+) -> dict:
     """Find all orphaned files (PDFs, summaries, extracted text) not in bibliography.
     
     Args:
         library_entries: List of library entries to check against.
+        config: Optional literature configuration used to locate files.
     
     Returns:
         Dictionary with:
@@ -115,9 +130,13 @@ def find_orphaned_files(library_entries: List[LibraryEntry]) -> dict:
         - summary_total_size: Total size of orphaned summaries in bytes
         - extracted_text_total_size: Total size of orphaned extracted texts in bytes
     """
-    pdfs_dir = Path("data/pdfs")
-    extracted_text_dir = Path("data/extracted_text")
-    summaries_dir = Path("data/summaries")
+    if config is None:
+        from infrastructure.literature.core.config import LiteratureConfig
+
+        config = LiteratureConfig.from_env()
+    pdfs_dir = Path(config.download_dir)
+    extracted_text_dir = Path(config.extracted_text_dir)
+    summaries_dir = Path(config.summary_dir)
     
     # Get all citation keys from library
     library_keys = {entry.citation_key for entry in library_entries}
@@ -281,7 +300,9 @@ def run_cleanup(workflow: LiteratureWorkflow) -> int:
     entries_without_pdf = workflow.literature_search.library_index.get_entries_without_pdf()
     
     # Find orphaned files
-    orphaned_files = find_orphaned_files(library_entries)
+    orphaned_files = find_orphaned_files(
+        library_entries, config=workflow.literature_search.config
+    )
     
     orphaned_pdf_count = len(orphaned_files["orphaned_pdfs"])
     orphaned_summary_count = len(orphaned_files["orphaned_summaries"])

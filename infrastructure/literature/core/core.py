@@ -873,10 +873,15 @@ class LiteratureSearch:
         # Remove from library index
         removed_from_index = self.library_index.remove_entry(citation_key)
 
-        # Also remove from BibTeX if it exists
-        # The ReferenceManager doesn't have a remove method, but we can handle this
-        # by noting that the next save will not include this entry
-        # For now, we'll just remove from the index
+        # Keep BibTeX in sync with the library index
+        if removed_from_index:
+            try:
+                self.reference_manager.remove_reference(citation_key)
+            except Exception as e:
+                logger.warning(
+                    f"Removed {citation_key} from library index but failed to "
+                    f"remove its BibTeX entry: {e}"
+                )
 
         if removed_from_index:
             logger.info(f"Removed paper from library: {citation_key}")

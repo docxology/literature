@@ -33,6 +33,9 @@ class LiteratureConfig:
         pdf_download_timeout: Timeout for PDF downloads in seconds (default: 60.0).
         bibtex_file: Path to BibTeX file (default: data/references.bib).
         library_index_file: Path to JSON library index (default: data/library.json).
+        summary_dir: Directory for generated summaries (default: data/summaries).
+        extracted_text_dir: Directory for extracted PDF text (default: data/extracted_text).
+        progress_file: Path to summarization progress file (default: data/summarization_progress.json).
         sources: List of enabled sources (default: arxiv, semanticscholar).
         use_unpaywall: Enable Unpaywall API for open access PDF fallback (default: False).
         unpaywall_email: Email for Unpaywall API (required if use_unpaywall is True).
@@ -56,8 +59,12 @@ class LiteratureConfig:
         LITERATURE_DOWNLOAD_DIR: Override download_dir.
         LITERATURE_TIMEOUT: Override timeout.
         LITERATURE_PDF_DOWNLOAD_TIMEOUT: Override pdf_download_timeout.
+        LITERATURE_MAX_PDF_DOWNLOAD_SIZE_MB: Override max_pdf_download_size_mb.
         LITERATURE_BIBTEX_FILE: Override bibtex_file.
         LITERATURE_LIBRARY_INDEX: Override library_index_file.
+        LITERATURE_SUMMARY_DIR: Override summary_dir.
+        LITERATURE_EXTRACTED_TEXT_DIR: Override extracted_text_dir.
+        LITERATURE_PROGRESS_FILE: Override progress_file.
         LITERATURE_SOURCES: Comma-separated list of sources (available: arxiv, semanticscholar, biorxiv, pubmed, europepmc, crossref, openalex, dblp).
         LITERATURE_USE_UNPAYWALL: Enable Unpaywall (true/false).
         UNPAYWALL_EMAIL: Email for Unpaywall API.
@@ -147,10 +154,14 @@ class LiteratureConfig:
     download_dir: str = "data/pdfs"
     timeout: float = 30.0  # General request timeout (matching source_configs)
     pdf_download_timeout: float = 60.0  # Timeout for PDF downloads (larger files need more time)
+    max_pdf_download_size_mb: float = 200.0  # Abort downloads larger than this
     
     # Reference settings
     bibtex_file: str = "data/references.bib"
     library_index_file: str = "data/library.json"
+    summary_dir: str = "data/summaries"
+    extracted_text_dir: str = "data/extracted_text"
+    progress_file: str = "data/summarization_progress.json"
     
     # Enabled sources
     # Available sources: arxiv, semanticscholar, biorxiv, pubmed, europepmc, crossref, openalex, dblp, unpaywall
@@ -244,8 +255,12 @@ class LiteratureConfig:
             download_dir=os.environ.get("LITERATURE_DOWNLOAD_DIR", "data/pdfs"),
             timeout=float(os.environ.get("LITERATURE_TIMEOUT", "30.0")),
             pdf_download_timeout=float(os.environ.get("LITERATURE_PDF_DOWNLOAD_TIMEOUT", "60.0")),
+            max_pdf_download_size_mb=float(os.environ.get("LITERATURE_MAX_PDF_DOWNLOAD_SIZE_MB", "200.0")),
             bibtex_file=os.environ.get("LITERATURE_BIBTEX_FILE", "data/references.bib"),
             library_index_file=os.environ.get("LITERATURE_LIBRARY_INDEX", "data/library.json"),
+            summary_dir=os.environ.get("LITERATURE_SUMMARY_DIR", "data/summaries"),
+            extracted_text_dir=os.environ.get("LITERATURE_EXTRACTED_TEXT_DIR", "data/extracted_text"),
+            progress_file=os.environ.get("LITERATURE_PROGRESS_FILE", "data/summarization_progress.json"),
             sources=sources if sources else [
                 "arxiv", 
                 "semanticscholar", 

@@ -54,9 +54,13 @@ All configuration options can be overridden via environment variables. Key varia
 - `LITERATURE_DOWNLOAD_DIR` - PDF download directory (default: data/pdfs)
 - `LITERATURE_BIBTEX_FILE` - BibTeX file path (default: data/references.bib)
 - `LITERATURE_LIBRARY_INDEX` - JSON index file path (default: data/library.json)
+- `LITERATURE_SUMMARY_DIR` - Generated summaries directory (default: data/summaries)
+- `LITERATURE_EXTRACTED_TEXT_DIR` - Extracted PDF text directory (default: data/extracted_text)
+- `LITERATURE_PROGRESS_FILE` - Summarization progress file (default: data/summarization_progress.json)
 
 **PDF Download Settings:**
 - `LITERATURE_PDF_DOWNLOAD_TIMEOUT` - PDF download timeout (default: 60.0)
+- `LITERATURE_MAX_PDF_DOWNLOAD_SIZE_MB` - Maximum PDF download size in MB (default: 200.0)
 - `LITERATURE_DOWNLOAD_RETRY_ATTEMPTS` - Retry attempts for PDF downloads (default: 2)
 - `LITERATURE_DOWNLOAD_RETRY_DELAY` - Base delay for download retry (default: 2.0)
 - `LITERATURE_MAX_PARALLEL_DOWNLOADS` - Maximum parallel download workers (default: 4)

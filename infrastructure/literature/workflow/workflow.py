@@ -144,7 +144,10 @@ class LiteratureWorkflow:
         Returns:
             Path to expected summary file.
         """
-        return Path("data/summaries") / f"{citation_key}_summary.md"
+        return (
+            Path(self.literature_search.config.summary_dir)
+            / f"{citation_key}_summary.md"
+        )
 
     def execute_search_and_summarize(
         self,
@@ -467,7 +470,7 @@ class LiteratureWorkflow:
             # Check if this download previously failed (skip unless retry_failed=True)
             if not retry_failed and self.failed_tracker.is_failed(citation_key):
                 # Check if PDF actually exists (might have been manually added)
-                expected_pdf = Path("data/pdfs") / f"{citation_key}.pdf"
+                expected_pdf = Path(self.literature_search.config.download_dir) / f"{citation_key}.pdf"
                 if expected_pdf.exists():
                     # PDF exists, remove from tracker
                     self.failed_tracker.remove_successful(citation_key)
@@ -532,7 +535,7 @@ class LiteratureWorkflow:
                 source = result.source or "unknown"
                 error_msg = download_result.failure_message or "Unknown error"
                 urls_attempted = download_result.attempted_urls or []
-                expected_path = Path("data/pdfs") / f"{citation_key}.pdf"
+                expected_path = Path(self.literature_search.config.download_dir) / f"{citation_key}.pdf"
                 
                 logger.error(f"[DOWNLOAD {i}/{len(search_results)}] ✗ Failed: {citation_key}")
                 logger.error(f"  Title: {result.title[:80]}...")
@@ -695,7 +698,7 @@ class LiteratureWorkflow:
         # Check if this download previously failed (skip unless retry_failed=True)
         if not retry_failed and self.failed_tracker.is_failed(citation_key):
             # Check if PDF actually exists (might have been manually added)
-            expected_pdf = Path("data/pdfs") / f"{citation_key}.pdf"
+            expected_pdf = Path(self.literature_search.config.download_dir) / f"{citation_key}.pdf"
             if expected_pdf.exists():
                 # PDF exists, remove from tracker
                 self.failed_tracker.remove_successful(citation_key)
@@ -1282,7 +1285,10 @@ class LiteratureWorkflow:
         if summary_result.summary_text:
             try:
                 saved_paths = self.summarizer.save_summary(
-                    result, summary_result, Path("data/summaries"), pdf_path=pdf_path
+                    result,
+                    summary_result,
+                    Path(self.literature_search.config.summary_dir),
+                    pdf_path=pdf_path
                 )
                 # Set summary_path to the main summary file (first in list)
                 if saved_paths:

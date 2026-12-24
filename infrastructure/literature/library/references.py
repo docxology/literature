@@ -110,6 +110,38 @@ class ReferenceManager:
         
         return f"{author}{year}{title_word}"
 
+    def _escape_bibtex_value(self, value: str) -> str:
+        """Escape characters that would unbalance a braced BibTeX field."""
+        return (
+            str(value)
+            .replace("\\", r"\textbackslash{}")
+            .replace("{", r"\{")
+            .replace("}", r"\}")
+            .replace("&", r"\&")
+            .replace("%", r"\%")
+        )
+
+    def _find_entry_bounds(
+        self, content: str, citation_key: str
+    ) -> Optional[tuple[int, int]]:
+        """Find the character span of a BibTeX entry by exact key."""
+        pattern = rf'@\w+\s*\{{\s*{re.escape(citation_key)}\s*,'
+        match = re.search(pattern, content)
+        if not match:
+            return None
+        start_pos = match.start()
+        brace_count = 0
+        for i in range(start_pos, len(content)):
+            char = content[i]
+            escaped = i > 0 and content[i - 1] == "\\"
+            if char == "{" and not escaped:
+                brace_count += 1
+            elif char == "}" and not escaped:
+                brace_count -= 1
+                if brace_count == 0:
+                    return start_pos, i + 1
+        return None
+
     def _format_bibtex(self, result: SearchResult, key: str) -> str:
         """Format result as BibTeX entry.
         
@@ -123,13 +155,13 @@ class ReferenceManager:
         entry_type = "article"
         
         fields = [
-            f"  title={{{result.title}}}",
-            f"  author={{{' and '.join(result.authors)}}}",
+            f"  title={{{self._escape_bibtex_value(result.title)}}}",
+            f"  author={{{self._escape_bibtex_value(' and '.join(result.authors))}}}",
             f"  year={{{result.year}}}" if result.year else None,
             f"  url={{{result.url}}}",
-            f"  abstract={{{result.abstract}}}" if result.abstract else None,
+            f"  abstract={{{self._escape_bibtex_value(result.abstract)}}}" if result.abstract else None,
             f"  doi={{{result.doi}}}" if result.doi else None,
-            f"  journal={{{result.venue}}}" if result.venue else None
+            f"  journal={{{self._escape_bibtex_value(result.venue)}}}" if result.venue else None
         ]
         
         fields_str = ",\n".join(f for f in fields if f)
@@ -147,19 +179,53 @@ class ReferenceManager:
             # Ensure directory exists
             path.parent.mkdir(parents=True, exist_ok=True)
             
-            # Check if duplicate (by key)
+            # Check if duplicate (by exact key)
             if path.exists():
-                content = path.read_text()
+                content = path.read_text(encoding='utf-8')
                 # Extract key from entry
                 key = entry.split(',')[0].split('{')[1]
-                if key in content:
+                if self._find_entry_bounds(content, key) is not None:
                     logger.debug(f"Reference {key} already exists in BibTeX (skipping)")
                     return
 
-            with open(path, 'a') as f:
+            with open(path, 'a', encoding='utf-8') as f:
                 f.write(entry + "\n")
             logger.info(f"Added reference to {path}")
                 
+        except OSError as e:
+            raise FileOperationError(
+                f"Failed to update BibTeX file: {e}",
+                context={"path": str(path)}
+            )
+
+    def remove_reference(self, citation_key: str) -> bool:
+        """Remove the BibTeX entry for an exact citation key.
+
+        Args:
+            citation_key: Citation key of the entry to remove.
+
+        Returns:
+            True if an entry was removed, False otherwise.
+        """
+        path = Path(self.config.bibtex_file)
+
+        if not path.exists():
+            return False
+
+        try:
+            content = path.read_text(encoding='utf-8')
+            bounds = self._find_entry_bounds(content, citation_key)
+            if bounds is None:
+                logger.debug(f"BibTeX entry not found for removal: {citation_key}")
+                return False
+
+            start_pos, end_pos = bounds
+            while end_pos < len(content) and content[end_pos] in "\r\n":
+                end_pos += 1
+            new_content = content[:start_pos] + content[end_pos:]
+            path.write_text(new_content, encoding='utf-8')
+            logger.info(f"Removed reference from {path}: {citation_key}")
+            return True
         except OSError as e:
             raise FileOperationError(
                 f"Failed to update BibTeX file: {e}",
@@ -204,32 +270,12 @@ class ReferenceManager:
         try:
             content = path.read_text(encoding='utf-8')
             
-            # Find the entry by citation key
-            # Pattern: @type{citation_key,
-            pattern = rf'@\w+\{{{re.escape(citation_key)}\s*,'
-            match = re.search(pattern, content)
-            
-            if not match:
+            bounds = self._find_entry_bounds(content, citation_key)
+            if bounds is None:
                 logger.debug(f"BibTeX entry not found for citation key: {citation_key}")
                 return False
-            
-            # Find the end of this entry (next @ or end of file)
-            start_pos = match.start()
-            # Find the closing brace for this entry
-            brace_count = 0
-            in_entry = False
-            end_pos = start_pos
-            
-            for i in range(start_pos, len(content)):
-                if content[i] == '{':
-                    brace_count += 1
-                    in_entry = True
-                elif content[i] == '}':
-                    brace_count -= 1
-                    if in_entry and brace_count == 0:
-                        end_pos = i + 1
-                        break
-            
+
+            start_pos, end_pos = bounds
             entry_text = content[start_pos:end_pos]
             
             # Check if DOI already exists
