@@ -159,6 +159,38 @@ class TestLiteratureConfigFromEnv:
         
         assert config.bibtex_file == "/custom/refs.bib"
 
+    def test_from_env_summary_dir(self, monkeypatch):
+        """Test from_env reads LITERATURE_SUMMARY_DIR."""
+        monkeypatch.setenv("LITERATURE_SUMMARY_DIR", "/custom/summaries")
+
+        config = LiteratureConfig.from_env()
+
+        assert config.summary_dir == "/custom/summaries"
+
+    def test_from_env_extracted_text_dir(self, monkeypatch):
+        """Test from_env reads LITERATURE_EXTRACTED_TEXT_DIR."""
+        monkeypatch.setenv("LITERATURE_EXTRACTED_TEXT_DIR", "/custom/text")
+
+        config = LiteratureConfig.from_env()
+
+        assert config.extracted_text_dir == "/custom/text"
+
+    def test_from_env_progress_file(self, monkeypatch):
+        """Test from_env reads LITERATURE_PROGRESS_FILE."""
+        monkeypatch.setenv("LITERATURE_PROGRESS_FILE", "/custom/progress.json")
+
+        config = LiteratureConfig.from_env()
+
+        assert config.progress_file == "/custom/progress.json"
+
+    def test_from_env_max_pdf_download_size(self, monkeypatch):
+        """Test from_env reads LITERATURE_MAX_PDF_DOWNLOAD_SIZE_MB."""
+        monkeypatch.setenv("LITERATURE_MAX_PDF_DOWNLOAD_SIZE_MB", "12.5")
+
+        config = LiteratureConfig.from_env()
+
+        assert config.max_pdf_download_size_mb == 12.5
+
     def test_from_env_sources_comma_separated(self, monkeypatch):
         """Test from_env parses LITERATURE_SOURCES as comma-separated."""
         monkeypatch.setenv("LITERATURE_SOURCES", "arxiv,semanticscholar,crossref")

@@ -70,13 +70,24 @@ class PaperSelector:
     years, sources, PDF availability, summary availability, and keyword matching.
     """
 
-    def __init__(self, config: PaperSelectionConfig):
+    def __init__(
+        self,
+        config: PaperSelectionConfig,
+        literature_config: Optional["LiteratureConfig"] = None
+    ):
         """Initialize paper selector with configuration.
 
         Args:
             config: Selection criteria configuration.
+            literature_config: Optional literature configuration used to locate
+                PDFs and summaries (uses the environment configuration when omitted).
         """
         self.config = config
+        if literature_config is None:
+            from infrastructure.literature.core.config import LiteratureConfig
+
+            literature_config = LiteratureConfig.from_env()
+        self.literature_config = literature_config
 
     @classmethod
     def from_config(cls, config_path: Path) -> PaperSelector:
@@ -191,13 +202,14 @@ class PaperSelector:
 
     def _filter_by_pdf_availability(self, entries: List[LibraryEntry]) -> List[LibraryEntry]:
         """Filter by PDF availability."""
+        download_dir = Path(self.literature_config.download_dir)
         def has_pdf(entry: LibraryEntry) -> bool:
             if not entry.pdf_path:
                 return False
             pdf_path = Path(entry.pdf_path)
-            if not pdf_path.is_absolute():
-                pdf_path = Path("literature") / pdf_path
-            return pdf_path.exists()
+            if pdf_path.exists():
+                return True
+            return (download_dir / pdf_path.name).exists()
 
         if self.config.has_pdf:
             return [entry for entry in entries if has_pdf(entry)]
@@ -206,8 +218,9 @@ class PaperSelector:
 
     def _filter_by_summary_availability(self, entries: List[LibraryEntry]) -> List[LibraryEntry]:
         """Filter by summary availability."""
+        summary_dir = Path(self.literature_config.summary_dir)
         def has_summary(entry: LibraryEntry) -> bool:
-            summary_path = Path("data/summaries") / f"{entry.citation_key}_summary.md"
+            summary_path = summary_dir / f"{entry.citation_key}_summary.md"
             return summary_path.exists()
 
         if self.config.has_summary:

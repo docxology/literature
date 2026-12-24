@@ -79,16 +79,16 @@ class SummarizationEngine:
         import os
         from infrastructure.literature.core.config import LiteratureConfig
         
+        # Store config (create from environment if not provided)
+        self.config = config or LiteratureConfig.from_env()
+
         self.llm_client = llm_client
         self.validator = quality_validator or SummaryQualityValidator()
         self.context_extractor = context_extractor or ContextExtractor()
         self.prompt_builder = prompt_builder or SummarizationPromptBuilder(llm_client=llm_client)
         self.pdf_processor = PDFProcessor()
-        self.text_extractor = TextExtractor()
+        self.text_extractor = TextExtractor(config=self.config)
         self._last_ref_info: Optional[Dict[str, Any]] = None  # Store ref_info for metadata
-        
-        # Store config (create from environment if not provided)
-        self.config = config or LiteratureConfig.from_env()
         
         # Get max_pdf_chars from parameter, environment variable, or model-aware default
         if max_pdf_chars is not None:
@@ -187,8 +187,10 @@ class SummarizationEngine:
         emit_progress("pdf_extraction", "started", f"Loading text for {pdf_path.name}")
         extraction_start = time.time()
         
-        # Try to load from extracted_text directory first
-        pdf_text = self.text_extractor.load_extracted_text(citation_key)
+        # Try to load from extracted_text directory first (only if fresh)
+        pdf_text = self.text_extractor.load_extracted_text(
+            citation_key, pdf_path=pdf_path
+        )
         
         if pdf_text:
             # Successfully loaded from file
@@ -210,8 +212,8 @@ class SummarizationEngine:
         else:
             # Fallback: extract on-the-fly (with warning)
             logger.warning(
-                f"[{citation_key}] No extracted text file found at "
-                f"data/extracted_text/{citation_key}.txt. "
+                f"[{citation_key}] No fresh extracted text file found at "
+                f"{Path(self.text_extractor.extracted_text_dir) / f'{citation_key}.txt'}. "
                 f"Extracting on-the-fly (recommended: run extraction step first)."
             )
             
@@ -299,9 +301,9 @@ class SummarizationEngine:
             context_time = time.time() - context_start_time
             
             # Save context summary to file for debugging
-            # Note: Extracted text is already saved in data/extracted_text/ by extraction step
+            # Note: Extracted text is already saved in extracted_text_dir by extraction step
             try:
-                debug_dir = Path("data/summaries") / "_debug"
+                debug_dir = Path(self.config.summary_dir) / "_debug"
                 debug_dir.mkdir(parents=True, exist_ok=True)
                 
                 # Save context summary

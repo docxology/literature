@@ -9,7 +9,7 @@ import json
 import shutil
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 
 from infrastructure.core.logging_utils import get_logger
 from infrastructure.literature.library.index import LibraryIndex
@@ -18,12 +18,22 @@ from infrastructure.literature.core.config import LiteratureConfig
 logger = get_logger(__name__)
 
 
-def clear_pdfs(confirm: bool = True, interactive: bool = False) -> Dict[str, Any]:
-    """Clear all PDFs from the data/pdfs directory.
+def _resolve_config(config: Optional[LiteratureConfig]) -> LiteratureConfig:
+    """Return the supplied config or the environment-derived default."""
+    return config if config is not None else LiteratureConfig.from_env()
+
+
+def clear_pdfs(
+    confirm: bool = True,
+    interactive: bool = False,
+    config: Optional[LiteratureConfig] = None
+) -> Dict[str, Any]:
+    """Clear all PDFs from the configured download directory.
     
     Args:
         confirm: Whether to require confirmation (default: True).
         interactive: Whether in interactive mode (prompts user).
+        config: Optional literature configuration (uses environment if omitted).
         
     Returns:
         Dictionary with operation results:
@@ -32,7 +42,8 @@ def clear_pdfs(confirm: bool = True, interactive: bool = False) -> Dict[str, Any
         - size_freed_mb: float
         - message: str
     """
-    pdf_dir = Path("data/pdfs")
+    config = _resolve_config(config)
+    pdf_dir = Path(config.download_dir)
     
     if not pdf_dir.exists():
         return {
@@ -81,7 +92,6 @@ def clear_pdfs(confirm: bool = True, interactive: bool = False) -> Dict[str, Any
     
     # Update library index to remove PDF paths
     try:
-        config = LiteratureConfig.from_env()
         library_index = LibraryIndex(config)
         entries = library_index.list_entries()
         updated = 0
@@ -104,12 +114,17 @@ def clear_pdfs(confirm: bool = True, interactive: bool = False) -> Dict[str, Any
     }
 
 
-def clear_summaries(confirm: bool = True, interactive: bool = False) -> Dict[str, Any]:
-    """Clear all summaries from the data/summaries directory.
+def clear_summaries(
+    confirm: bool = True,
+    interactive: bool = False,
+    config: Optional[LiteratureConfig] = None
+) -> Dict[str, Any]:
+    """Clear all summaries from the configured summary directory.
     
     Args:
         confirm: Whether to require confirmation (default: True).
         interactive: Whether in interactive mode (prompts user).
+        config: Optional literature configuration (uses environment if omitted).
         
     Returns:
         Dictionary with operation results:
@@ -118,7 +133,8 @@ def clear_summaries(confirm: bool = True, interactive: bool = False) -> Dict[str
         - size_freed_mb: float
         - message: str
     """
-    summaries_dir = Path("data/summaries")
+    config = _resolve_config(config)
+    summaries_dir = Path(config.summary_dir)
     
     if not summaries_dir.exists():
         return {
@@ -176,19 +192,24 @@ def clear_summaries(confirm: bool = True, interactive: bool = False) -> Dict[str
     }
 
 
-def clear_library(confirm: bool = True, interactive: bool = False) -> Dict[str, Any]:
+def clear_library(
+    confirm: bool = True,
+    interactive: bool = False,
+    config: Optional[LiteratureConfig] = None
+) -> Dict[str, Any]:
     """Clear the library completely (total clear).
     
     This performs a complete clear operation that removes:
-    - Library index entries (data/library.json)
-    - All PDFs (data/pdfs/)
-    - All summaries (data/summaries/)
-    - Progress file (literature/summarization_progress.json)
-    - BibTeX file (data/references.bib)
+    - Library index entries (configured library index)
+    - All PDFs (configured download directory)
+    - All summaries (configured summary directory)
+    - Progress file (configured progress file)
+    - BibTeX file (configured BibTeX file)
     
     Args:
         confirm: Whether to require confirmation (default: True).
         interactive: Whether in interactive mode (prompts user).
+        config: Optional literature configuration (uses environment if omitted).
         
     Returns:
         Dictionary with operation results:
@@ -203,31 +224,31 @@ def clear_library(confirm: bool = True, interactive: bool = False) -> Dict[str, 
         - message: str
     """
     try:
-        config = LiteratureConfig.from_env()
+        config = _resolve_config(config)
         library_index = LibraryIndex(config)
         entries = library_index.list_entries()
         entry_count = len(entries)
         
         # Count PDFs
-        pdf_dir = Path("data/pdfs")
+        pdf_dir = Path(config.download_dir)
         pdf_files = list(pdf_dir.glob("*.pdf")) if pdf_dir.exists() else []
         pdf_count = len(pdf_files)
         pdf_size = sum(f.stat().st_size for f in pdf_files if f.is_file())
         pdf_size_mb = pdf_size / (1024 * 1024)
         
         # Count summaries
-        summaries_dir = Path("data/summaries")
+        summaries_dir = Path(config.summary_dir)
         summary_files = list(summaries_dir.glob("*_summary.md")) if summaries_dir.exists() else []
         summary_count = len(summary_files)
         summary_size = sum(f.stat().st_size for f in summary_files if f.is_file())
         summary_size_mb = summary_size / (1024 * 1024)
         
         # Check progress file
-        progress_file = Path("literature/summarization_progress.json")
+        progress_file = Path(config.progress_file)
         progress_file_exists = progress_file.exists()
         
         # Check BibTeX file
-        bibtex_file = Path("data/references.bib")
+        bibtex_file = Path(config.bibtex_file)
         bibtex_file_exists = bibtex_file.exists()
         if bibtex_file_exists:
             try:

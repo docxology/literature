@@ -291,6 +291,9 @@ Load configuration from environment with `LiteratureConfig.from_env()`:
 | `LITERATURE_TIMEOUT` | Request timeout (seconds) | 30.0 |
 | `LITERATURE_BIBTEX_FILE` | BibTeX file path | data/references.bib |
 | `LITERATURE_LIBRARY_INDEX` | JSON index file path | data/library.json |
+| `LITERATURE_SUMMARY_DIR` | Generated summaries directory | data/summaries |
+| `LITERATURE_EXTRACTED_TEXT_DIR` | Extracted PDF text directory | data/extracted_text |
+| `LITERATURE_PROGRESS_FILE` | Summarization progress file | data/summarization_progress.json |
 | `LITERATURE_SOURCES` | Comma-separated sources | arxiv,semanticscholar |
 | `LITERATURE_USE_UNPAYWALL` | Enable Unpaywall fallback (true/false) | true |
 | `UNPAYWALL_EMAIL` | Email for Unpaywall API (required if enabled) | "" |
@@ -298,6 +301,7 @@ Load configuration from environment with `LiteratureConfig.from_env()`:
 | `LITERATURE_DOWNLOAD_RETRY_DELAY` | Base delay for download retry (seconds) | 2.0 |
 | `LITERATURE_USE_BROWSER_USER_AGENT` | Use browser User-Agent for downloads | true |
 | `LITERATURE_PDF_DOWNLOAD_TIMEOUT` | Timeout for PDF downloads (seconds) | 60.0 |
+| `LITERATURE_MAX_PDF_DOWNLOAD_SIZE_MB` | Maximum PDF download size (MB) | 200.0 |
 | `LITERATURE_MAX_PARALLEL_DOWNLOADS` | Maximum parallel download workers | 4 |
 | `LITERATURE_MAX_URL_ATTEMPTS_PER_PDF` | Maximum total URL attempts per PDF | 8 |
 | `LITERATURE_MAX_FALLBACK_STRATEGIES` | Maximum fallback strategy attempts | 3 |

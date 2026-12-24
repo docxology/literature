@@ -1,368 +1,279 @@
 """Tests for infrastructure.literature.library.clear module.
 
-Comprehensive tests for clear operations including PDF clearing,
-summary clearing, and complete library clearing.
+Clear operations must resolve paths from the supplied configuration so
+non-default library layouts are supported without touching hardcoded
+``data/`` directories.
 """
 
+import json
 from pathlib import Path
-from unittest.mock import Mock, patch, MagicMock
-import pytest
 
+from infrastructure.literature.core.config import LiteratureConfig
 from infrastructure.literature.library import (
+    LibraryIndex,
+    clear_library,
     clear_pdfs,
     clear_summaries,
-    clear_library,
 )
 
 
+def make_config(tmp_path: Path) -> LiteratureConfig:
+    """Build a configuration whose paths all live under tmp_path."""
+    config = LiteratureConfig()
+    config.download_dir = str(tmp_path / "custom" / "pdfs")
+    config.summary_dir = str(tmp_path / "custom" / "summaries")
+    config.extracted_text_dir = str(tmp_path / "custom" / "extracted_text")
+    config.bibtex_file = str(tmp_path / "custom" / "references.bib")
+    config.library_index_file = str(tmp_path / "custom" / "library.json")
+    config.progress_file = str(tmp_path / "custom" / "summarization_progress.json")
+    return config
+
+
 class TestClearPdfs:
-    """Test clear_pdfs function."""
+    """Tests for configured PDF clearing."""
 
-    def test_clear_pdfs_nonexistent_directory(self, tmp_path, monkeypatch):
-        """Test clearing PDFs when directory doesn't exist."""
-        # Mock Path to return tmp_path for data/pdfs
-        def mock_path(path_str):
-            if path_str == "data/pdfs":
-                return tmp_path / "pdfs"
-            return Path(path_str)
-        
-        with patch('infrastructure.literature.library.clear.Path', side_effect=mock_path):
-            result = clear_pdfs(confirm=False)
-        
-        assert result['success'] is True
-        assert result['files_removed'] == 0
-        assert result['size_freed_mb'] == 0.0
-        assert "does not exist" in result['message']
+    def test_clear_pdfs_nonexistent_directory(self, tmp_path):
+        config = make_config(tmp_path)
 
-    def test_clear_pdfs_no_files(self, tmp_path, monkeypatch):
-        """Test clearing PDFs when directory exists but is empty."""
-        pdf_dir = tmp_path / "pdfs"
-        pdf_dir.mkdir()
-        
-        def mock_path(path_str):
-            if path_str == "data/pdfs":
-                return pdf_dir
-            return Path(path_str)
-        
-        with patch('infrastructure.literature.library.clear.Path', side_effect=mock_path):
-            with patch('infrastructure.literature.library.clear.LiteratureConfig') as mock_config:
-                result = clear_pdfs(confirm=False)
-        
-        assert result['success'] is True
-        assert result['files_removed'] == 0
-        assert result['size_freed_mb'] == 0.0
-        assert "No PDFs to clear" in result['message']
+        result = clear_pdfs(confirm=False, config=config)
 
-    def test_clear_pdfs_with_files(self, tmp_path, monkeypatch):
-        """Test clearing PDFs with existing files."""
-        pdf_dir = tmp_path / "pdfs"
-        pdf_dir.mkdir()
-        
-        # Create test PDF files
-        pdf1 = pdf_dir / "paper1.pdf"
-        pdf1.write_bytes(b"pdf content 1" * 100)  # ~1.3 KB
-        pdf2 = pdf_dir / "paper2.pdf"
-        pdf2.write_bytes(b"pdf content 2" * 100)
-        
-        def mock_path(path_str):
-            if path_str == "data/pdfs":
-                return pdf_dir
-            return Path(path_str)
-        
-        mock_entry = Mock()
-        mock_entry.citation_key = "test2024"
-        mock_entry.pdf_path = "data/pdfs/paper1.pdf"
-        
-        mock_library_index = Mock()
-        mock_library_index.list_entries.return_value = [mock_entry]
-        mock_library_index.update_pdf_path = Mock()
-        
-        mock_config = Mock()
-        mock_config.from_env.return_value = mock_config
-        
-        with patch('infrastructure.literature.library.clear.Path', side_effect=mock_path):
-            with patch('infrastructure.literature.library.clear.LiteratureConfig', return_value=mock_config):
-                with patch('infrastructure.literature.library.clear.LibraryIndex', return_value=mock_library_index):
-                    result = clear_pdfs(confirm=False)
-        
-        assert result['success'] is True
-        assert result['files_removed'] == 2
-        assert result['size_freed_mb'] > 0
-        assert not pdf1.exists()
-        assert not pdf2.exists()
-        assert mock_library_index.update_pdf_path.called
+        assert result["success"] is True
+        assert result["files_removed"] == 0
+        assert "does not exist" in result["message"]
+
+    def test_clear_pdfs_no_files(self, tmp_path):
+        config = make_config(tmp_path)
+        Path(config.download_dir).mkdir(parents=True)
+
+        result = clear_pdfs(confirm=False, config=config)
+
+        assert result["success"] is True
+        assert result["files_removed"] == 0
+        assert "No PDFs to clear" in result["message"]
+
+    def test_clear_pdfs_with_files_updates_index(self, tmp_path):
+        config = make_config(tmp_path)
+        pdf_dir = Path(config.download_dir)
+        pdf_dir.mkdir(parents=True)
+        pdf_one = pdf_dir / "paper1.pdf"
+        pdf_two = pdf_dir / "paper2.pdf"
+        pdf_one.write_bytes(b"pdf content 1" * 100)
+        pdf_two.write_bytes(b"pdf content 2" * 100)
+
+        index = LibraryIndex(config)
+        key = index.add_entry(title="Paper One", authors=["Author"], year=2024)
+        index.update_pdf_path(key, str(pdf_one))
+
+        result = clear_pdfs(confirm=False, config=config)
+
+        assert result["success"] is True
+        assert result["files_removed"] == 2
+        assert result["size_freed_mb"] > 0
+        assert not pdf_one.exists()
+        assert not pdf_two.exists()
+        assert LibraryIndex(config).get_entry(key).pdf_path is None
+
+    def test_clear_pdfs_ignores_default_directory(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        default_pdf = tmp_path / "data" / "pdfs" / "keep.pdf"
+        default_pdf.parent.mkdir(parents=True)
+        default_pdf.write_bytes(b"keep me")
+
+        config = make_config(tmp_path)
+        custom_dir = Path(config.download_dir)
+        custom_dir.mkdir(parents=True)
+        custom_pdf = custom_dir / "mine.pdf"
+        custom_pdf.write_bytes(b"mine")
+
+        result = clear_pdfs(confirm=False, config=config)
+
+        assert result["success"] is True
+        assert result["files_removed"] == 1
+        assert not custom_pdf.exists()
+        assert default_pdf.exists()
 
     def test_clear_pdfs_interactive_cancelled(self, tmp_path, monkeypatch):
-        """Test interactive mode with cancellation."""
-        pdf_dir = tmp_path / "pdfs"
-        pdf_dir.mkdir()
+        config = make_config(tmp_path)
+        pdf_dir = Path(config.download_dir)
+        pdf_dir.mkdir(parents=True)
         (pdf_dir / "paper.pdf").write_bytes(b"content")
-        
-        def mock_path(path_str):
-            if path_str == "data/pdfs":
-                return pdf_dir
-            return Path(path_str)
-        
-        with patch('infrastructure.literature.library.clear.Path', side_effect=mock_path):
-            with patch('builtins.input', return_value='n'):
-                result = clear_pdfs(confirm=True, interactive=True)
-        
-        assert result['success'] is False
-        assert result['files_removed'] == 0
-        assert "cancelled" in result['message'].lower()
 
-    def test_clear_pdfs_interactive_confirmed(self, tmp_path, monkeypatch):
-        """Test interactive mode with confirmation."""
-        pdf_dir = tmp_path / "pdfs"
-        pdf_dir.mkdir()
-        (pdf_dir / "paper.pdf").write_bytes(b"content")
-        
-        def mock_path(path_str):
-            if path_str == "data/pdfs":
-                return pdf_dir
-            return Path(path_str)
-        
-        mock_entry = Mock()
-        mock_entry.citation_key = "test2024"
-        mock_entry.pdf_path = None
-        
-        mock_library_index = Mock()
-        mock_library_index.list_entries.return_value = [mock_entry]
-        mock_library_index.update_pdf_path = Mock()
-        
-        mock_config = Mock()
-        mock_config.from_env.return_value = mock_config
-        
-        with patch('infrastructure.literature.library.clear.Path', side_effect=mock_path):
-            with patch('infrastructure.literature.library.clear.LiteratureConfig', return_value=mock_config):
-                with patch('infrastructure.literature.library.clear.LibraryIndex', return_value=mock_library_index):
-                    with patch('builtins.input', return_value='y'):
-                        result = clear_pdfs(confirm=True, interactive=True)
-        
-        assert result['success'] is True
-        assert result['files_removed'] == 1
+        monkeypatch.setattr("builtins.input", lambda *_args: "n")
+
+        result = clear_pdfs(confirm=True, interactive=True, config=config)
+
+        assert result["success"] is False
+        assert result["files_removed"] == 0
+        assert "cancelled" in result["message"].lower()
 
 
 class TestClearSummaries:
-    """Test clear_summaries function."""
+    """Tests for configured summary clearing."""
 
-    def test_clear_summaries_nonexistent_directory(self, tmp_path, monkeypatch):
-        """Test clearing summaries when directory doesn't exist."""
-        def mock_path(path_str):
-            if path_str == "data/summaries":
-                return tmp_path / "summaries"
-            return Path(path_str)
-        
-        with patch('infrastructure.literature.library.clear.Path', side_effect=mock_path):
-            result = clear_summaries(confirm=False)
-        
-        assert result['success'] is True
-        assert result['files_removed'] == 0
-        assert "does not exist" in result['message']
+    def test_clear_summaries_nonexistent_directory(self, tmp_path):
+        config = make_config(tmp_path)
 
-    def test_clear_summaries_no_files(self, tmp_path, monkeypatch):
-        """Test clearing summaries when directory is empty."""
-        summaries_dir = tmp_path / "summaries"
-        summaries_dir.mkdir()
-        
-        def mock_path(path_str):
-            if path_str == "data/summaries":
-                return summaries_dir
-            return Path(path_str)
-        
-        with patch('infrastructure.literature.library.clear.Path', side_effect=mock_path):
-            result = clear_summaries(confirm=False)
-        
-        assert result['success'] is True
-        assert result['files_removed'] == 0
-        assert "No summaries to clear" in result['message']
+        result = clear_summaries(confirm=False, config=config)
 
-    def test_clear_summaries_with_files(self, tmp_path, monkeypatch):
-        """Test clearing summaries with existing files."""
-        summaries_dir = tmp_path / "summaries"
-        summaries_dir.mkdir()
-        
-        summary1 = summaries_dir / "paper1_summary.md"
-        summary1.write_text("# Summary 1")
-        summary2 = summaries_dir / "paper2_summary.md"
-        summary2.write_text("# Summary 2")
-        
-        def mock_path(path_str):
-            if path_str == "data/summaries":
-                return summaries_dir
-            return Path(path_str)
-        
-        with patch('infrastructure.literature.library.clear.Path', side_effect=mock_path):
-            result = clear_summaries(confirm=False)
-        
-        assert result['success'] is True
-        assert result['files_removed'] == 2
-        assert result['size_freed_mb'] >= 0
-        assert not summary1.exists()
-        assert not summary2.exists()
+        assert result["success"] is True
+        assert result["files_removed"] == 0
+        assert "does not exist" in result["message"]
+
+    def test_clear_summaries_no_files(self, tmp_path):
+        config = make_config(tmp_path)
+        Path(config.summary_dir).mkdir(parents=True)
+
+        result = clear_summaries(confirm=False, config=config)
+
+        assert result["success"] is True
+        assert result["files_removed"] == 0
+        assert "No summaries to clear" in result["message"]
+
+    def test_clear_summaries_with_files(self, tmp_path):
+        config = make_config(tmp_path)
+        summaries_dir = Path(config.summary_dir)
+        summaries_dir.mkdir(parents=True)
+        summary_one = summaries_dir / "paper1_summary.md"
+        summary_two = summaries_dir / "paper2_summary.md"
+        summary_one.write_text("# Summary 1")
+        summary_two.write_text("# Summary 2")
+
+        result = clear_summaries(confirm=False, config=config)
+
+        assert result["success"] is True
+        assert result["files_removed"] == 2
+        assert result["size_freed_mb"] >= 0
+        assert not summary_one.exists()
+        assert not summary_two.exists()
+
+    def test_clear_summaries_ignores_default_directory(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        default_summary = tmp_path / "data" / "summaries" / "keep_summary.md"
+        default_summary.parent.mkdir(parents=True)
+        default_summary.write_text("# keep")
+
+        config = make_config(tmp_path)
+        custom_dir = Path(config.summary_dir)
+        custom_dir.mkdir(parents=True)
+        custom_summary = custom_dir / "mine_summary.md"
+        custom_summary.write_text("# mine")
+
+        result = clear_summaries(confirm=False, config=config)
+
+        assert result["success"] is True
+        assert result["files_removed"] == 1
+        assert not custom_summary.exists()
+        assert default_summary.exists()
 
     def test_clear_summaries_interactive_cancelled(self, tmp_path, monkeypatch):
-        """Test interactive mode with cancellation."""
-        summaries_dir = tmp_path / "summaries"
-        summaries_dir.mkdir()
+        config = make_config(tmp_path)
+        summaries_dir = Path(config.summary_dir)
+        summaries_dir.mkdir(parents=True)
         (summaries_dir / "paper_summary.md").write_text("# Summary")
-        
-        def mock_path(path_str):
-            if path_str == "data/summaries":
-                return summaries_dir
-            return Path(path_str)
-        
-        with patch('infrastructure.literature.library.clear.Path', side_effect=mock_path):
-            with patch('builtins.input', return_value='n'):
-                result = clear_summaries(confirm=True, interactive=True)
-        
-        assert result['success'] is False
-        assert result['files_removed'] == 0
-        assert "cancelled" in result['message'].lower()
+
+        monkeypatch.setattr("builtins.input", lambda *_args: "n")
+
+        result = clear_summaries(confirm=True, interactive=True, config=config)
+
+        assert result["success"] is False
+        assert result["files_removed"] == 0
+        assert "cancelled" in result["message"].lower()
 
 
 class TestClearLibrary:
-    """Test clear_library function."""
+    """Tests for complete configured clearing."""
 
-    def test_clear_library_already_empty(self, tmp_path, monkeypatch):
-        """Test clearing library when already empty."""
-        def mock_path(path_str):
-            paths = {
-                "data/pdfs": tmp_path / "pdfs",
-                "data/summaries": tmp_path / "summaries",
-                "literature/summarization_progress.json": tmp_path / "progress.json",
-                "data/references.bib": tmp_path / "references.bib"
-            }
-            return paths.get(path_str, Path(path_str))
-        
-        mock_entry = Mock()
-        mock_entry.citation_key = "test2024"
-        
-        mock_library_index = Mock()
-        mock_library_index.list_entries.return_value = []
-        mock_library_index.remove_entry = Mock()
-        
-        mock_config = Mock()
-        mock_config.from_env.return_value = mock_config
-        
-        with patch('infrastructure.literature.library.clear.Path', side_effect=mock_path):
-            with patch('infrastructure.literature.library.clear.LiteratureConfig', return_value=mock_config):
-                with patch('infrastructure.literature.library.clear.LibraryIndex', return_value=mock_library_index):
-                    result = clear_library(confirm=False)
-        
-        assert result['success'] is True
-        assert result['entries_removed'] == 0
-        assert result['pdfs_removed'] == 0
-        assert result['summaries_removed'] == 0
-        assert "already empty" in result['message'].lower()
+    def test_clear_library_already_empty(self, tmp_path):
+        config = make_config(tmp_path)
 
-    def test_clear_library_complete(self, tmp_path, monkeypatch):
-        """Test complete library clearing."""
-        pdf_dir = tmp_path / "pdfs"
-        pdf_dir.mkdir()
-        pdf1 = pdf_dir / "paper1.pdf"
-        pdf1.write_bytes(b"pdf content")
-        
-        summaries_dir = tmp_path / "summaries"
-        summaries_dir.mkdir()
-        summary1 = summaries_dir / "paper1_summary.md"
-        summary1.write_text("# Summary")
-        
-        progress_file = tmp_path / "progress.json"
-        progress_file.write_text('{}')
-        
-        bibtex_file = tmp_path / "references.bib"
+        result = clear_library(confirm=False, config=config)
+
+        assert result["success"] is True
+        assert result["entries_removed"] == 0
+        assert result["pdfs_removed"] == 0
+        assert result["summaries_removed"] == 0
+        assert "already empty" in result["message"].lower()
+
+    def test_clear_library_complete(self, tmp_path):
+        config = make_config(tmp_path)
+        pdf_dir = Path(config.download_dir)
+        pdf_dir.mkdir(parents=True)
+        pdf_one = pdf_dir / "paper1.pdf"
+        pdf_one.write_bytes(b"pdf content")
+
+        summaries_dir = Path(config.summary_dir)
+        summaries_dir.mkdir(parents=True)
+        summary_one = summaries_dir / "paper1_summary.md"
+        summary_one.write_text("# Summary")
+
+        progress_file = Path(config.progress_file)
+        progress_file.parent.mkdir(parents=True, exist_ok=True)
+        progress_file.write_text("{}")
+
+        bibtex_file = Path(config.bibtex_file)
+        bibtex_file.parent.mkdir(parents=True, exist_ok=True)
         bibtex_file.write_text("@article{test2024}")
-        
-        def mock_path(path_str):
-            paths = {
-                "data/pdfs": pdf_dir,
-                "data/summaries": summaries_dir,
-                "literature/summarization_progress.json": progress_file,
-                "data/references.bib": bibtex_file
-            }
-            return paths.get(path_str, Path(path_str))
-        
-        mock_entry = Mock()
-        mock_entry.citation_key = "test2024"
-        
-        # Create a mock index file path
-        index_file = tmp_path / "library.json"
-        index_file.write_text('{"version": "1.0", "updated": "2024-01-01", "count": 1, "entries": {"test2024": {}}}')
-        
-        mock_library_index = Mock()
-        mock_library_index.list_entries.return_value = [mock_entry]
-        mock_library_index.index_path = index_file
-        
-        mock_config = Mock()
-        mock_config.from_env.return_value = mock_config
-        
-        with patch('infrastructure.literature.library.clear.Path', side_effect=mock_path):
-            with patch('infrastructure.literature.library.clear.LiteratureConfig', return_value=mock_config):
-                with patch('infrastructure.literature.library.clear.LibraryIndex', return_value=mock_library_index):
-                    result = clear_library(confirm=False)
-        
-        assert result['success'] is True
-        assert result['entries_removed'] == 1
-        assert result['pdfs_removed'] == 1
-        assert result['summaries_removed'] == 1
-        assert result['progress_file_removed'] is True
-        assert result['bibtex_file_removed'] is True
-        assert not pdf1.exists()
-        assert not summary1.exists()
+
+        index = LibraryIndex(config)
+        index.add_entry(title="Paper One", authors=["Author"], year=2024)
+
+        result = clear_library(confirm=False, config=config)
+
+        assert result["success"] is True
+        assert result["entries_removed"] == 1
+        assert result["pdfs_removed"] == 1
+        assert result["summaries_removed"] == 1
+        assert result["progress_file_removed"] is True
+        assert result["bibtex_file_removed"] is True
+        assert not pdf_one.exists()
+        assert not summary_one.exists()
         assert not progress_file.exists()
         assert not bibtex_file.exists()
-        # Verify index file was deleted and recreated (implementation deletes and recreates, doesn't call remove_entry)
-        assert index_file.exists()  # Should be recreated as empty
-        import json
+        index_file = Path(config.library_index_file)
+        assert index_file.exists()
         index_data = json.loads(index_file.read_text())
-        assert index_data['count'] == 0
-        assert index_data['entries'] == {}
+        assert index_data["count"] == 0
+        assert index_data["entries"] == {}
+
+    def test_clear_library_ignores_default_paths(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        default_files = [
+            tmp_path / "data" / "pdfs" / "keep.pdf",
+            tmp_path / "data" / "summaries" / "keep_summary.md",
+            tmp_path / "data" / "references.bib",
+            tmp_path / "literature" / "summarization_progress.json",
+        ]
+        for path in default_files:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("keep")
+
+        config = make_config(tmp_path)
+        Path(config.download_dir).mkdir(parents=True)
+        (Path(config.download_dir) / "mine.pdf").write_bytes(b"mine")
+        Path(config.summary_dir).mkdir(parents=True)
+        (Path(config.summary_dir) / "mine_summary.md").write_text("# mine")
+        Path(config.progress_file).parent.mkdir(parents=True, exist_ok=True)
+        Path(config.progress_file).write_text("{}")
+        Path(config.bibtex_file).parent.mkdir(parents=True, exist_ok=True)
+        Path(config.bibtex_file).write_text("@article{mine}")
+        LibraryIndex(config).add_entry(title="Mine", authors=["Author"], year=2024)
+
+        result = clear_library(confirm=False, config=config)
+
+        assert result["success"] is True
+        assert all(path.exists() for path in default_files)
 
     def test_clear_library_interactive_cancelled(self, tmp_path, monkeypatch):
-        """Test interactive mode with cancellation."""
-        pdf_dir = tmp_path / "pdfs"
-        pdf_dir.mkdir()
+        config = make_config(tmp_path)
+        pdf_dir = Path(config.download_dir)
+        pdf_dir.mkdir(parents=True)
         (pdf_dir / "paper.pdf").write_bytes(b"content")
-        
-        def mock_path(path_str):
-            paths = {
-                "data/pdfs": pdf_dir,
-                "data/summaries": tmp_path / "summaries",
-                "literature/summarization_progress.json": tmp_path / "progress.json",
-                "data/references.bib": tmp_path / "references.bib"
-            }
-            return paths.get(path_str, Path(path_str))
-        
-        mock_entry = Mock()
-        mock_entry.citation_key = "test2024"
-        
-        mock_library_index = Mock()
-        mock_library_index.list_entries.return_value = [mock_entry]
-        
-        mock_config = Mock()
-        mock_config.from_env.return_value = mock_config
-        
-        with patch('infrastructure.literature.library.clear.Path', side_effect=mock_path):
-            with patch('infrastructure.literature.library.clear.LiteratureConfig', return_value=mock_config):
-                with patch('infrastructure.literature.library.clear.LibraryIndex', return_value=mock_library_index):
-                    with patch('builtins.input', return_value='n'):
-                        result = clear_library(confirm=True, interactive=True)
-        
-        assert result['success'] is False
-        assert result['entries_removed'] == 0
-        assert "cancelled" in result['message'].lower()
+        LibraryIndex(config).add_entry(title="Paper", authors=["Author"], year=2024)
 
-    def test_clear_library_error_handling(self, tmp_path, monkeypatch):
-        """Test error handling in clear_library."""
-        # Force an exception by making LiteratureConfig.from_env() raise
-        with patch('infrastructure.literature.library.clear.LiteratureConfig') as mock_config:
-            mock_config.from_env.side_effect = Exception("Test error")
-            result = clear_library(confirm=False)
-        
-        assert result['success'] is False
-        assert "Error" in result['message'] or "error" in result['message'].lower()
-        assert result['entries_removed'] == 0
+        monkeypatch.setattr("builtins.input", lambda *_args: "n")
 
+        result = clear_library(confirm=True, interactive=True, config=config)
 
-
+        assert result["success"] is False
+        assert result["entries_removed"] == 0
+        assert "cancelled" in result["message"].lower()

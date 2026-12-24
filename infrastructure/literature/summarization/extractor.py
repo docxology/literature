@@ -8,11 +8,14 @@ from __future__ import annotations
 import os
 import time
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Optional, Tuple, TYPE_CHECKING, Union
 
 from infrastructure.core.logging_utils import get_logger
 from infrastructure.literature.summarization.pdf_processor import PDFProcessor
 from infrastructure.validation.pdf_validator import extract_text_from_pdf, PDFValidationError
+
+if TYPE_CHECKING:
+    from infrastructure.literature.core.config import LiteratureConfig
 
 logger = get_logger(__name__)
 
@@ -24,11 +27,43 @@ class TextExtractor:
     PDF → extracted text file → (later) summarization
     """
     
-    def __init__(self):
-        """Initialize text extractor."""
+    def __init__(
+        self,
+        extracted_text_dir: Optional[Union[str, Path]] = None,
+        config: Optional["LiteratureConfig"] = None
+    ):
+        """Initialize text extractor.
+
+        Args:
+            extracted_text_dir: Explicit directory for extracted text.
+            config: Optional literature configuration (uses its
+                ``extracted_text_dir``). Falls back to environment config.
+        """
         self.pdf_processor = PDFProcessor()
-        self.extracted_text_dir = Path("data/extracted_text")
+        if extracted_text_dir is not None:
+            self.extracted_text_dir = Path(extracted_text_dir)
+        elif config is not None:
+            self.extracted_text_dir = Path(config.extracted_text_dir)
+        else:
+            from infrastructure.literature.core.config import LiteratureConfig
+
+            self.extracted_text_dir = Path(
+                LiteratureConfig.from_env().extracted_text_dir
+            )
         self.extracted_text_dir.mkdir(parents=True, exist_ok=True)
+
+    def is_cached_text_fresh(self, citation_key: str, pdf_path: Path) -> bool:
+        """Check whether cached extracted text is at least as new as the PDF."""
+        extracted_text_path = self.extracted_text_dir / f"{citation_key}.txt"
+        if not extracted_text_path.exists() or not pdf_path.exists():
+            return False
+        try:
+            return (
+                extracted_text_path.stat().st_mtime
+                >= pdf_path.stat().st_mtime
+            )
+        except OSError:
+            return False
     
     def extract_and_save(
         self,
@@ -56,8 +91,12 @@ class TextExtractor:
         
         extracted_text_path = self.extracted_text_dir / f"{citation_key}.txt"
         
-        # Check if extracted text already exists
-        if extracted_text_path.exists():
+        # Check if fresh extracted text already exists
+        cached_is_fresh = extracted_text_path.exists() and (
+            not pdf_path.exists()
+            or self.is_cached_text_fresh(citation_key, pdf_path)
+        )
+        if cached_is_fresh:
             existing_size = extracted_text_path.stat().st_size
             abs_path = extracted_text_path.resolve()
             abs_pdf_path = pdf_path.resolve()
@@ -75,6 +114,11 @@ class TextExtractor:
                     f"Re-extracting..."
                 )
                 # Continue to extraction below
+        elif extracted_text_path.exists():
+            logger.info(
+                f"[{citation_key}] Cached extracted text is older than "
+                f"{pdf_path.name}; re-extracting."
+            )
         
         # Extract text from PDF
         logger.info(f"[{citation_key}] Extracting text from {pdf_path.name}...")
@@ -192,18 +236,35 @@ class TextExtractor:
             logger.debug(f"Full traceback for {citation_key}:", exc_info=True)
             return False, error_msg, 0
     
-    def load_extracted_text(self, citation_key: str) -> Optional[str]:
+    def load_extracted_text(
+        self,
+        citation_key: str,
+        pdf_path: Optional[Path] = None
+    ) -> Optional[str]:
         """Load extracted text from file.
-        
+
         Args:
             citation_key: Citation key for the paper.
-            
+            pdf_path: Optional source PDF; when provided, cached text older
+                than the PDF is treated as stale and not returned.
+
         Returns:
-            Extracted text if file exists, None otherwise.
+            Extracted text if a fresh file exists, None otherwise.
         """
         extracted_text_path = self.extracted_text_dir / f"{citation_key}.txt"
         
         if not extracted_text_path.exists():
+            return None
+
+        if (
+            pdf_path is not None
+            and pdf_path.exists()
+            and not self.is_cached_text_fresh(citation_key, pdf_path)
+        ):
+            logger.info(
+                f"[{citation_key}] Cached extracted text is older than "
+                f"{pdf_path.name}; treating it as stale"
+            )
             return None
         
         try:
@@ -220,17 +281,27 @@ class TextExtractor:
             )
             return None
     
-    def has_extracted_text(self, citation_key: str) -> bool:
+    def has_extracted_text(
+        self,
+        citation_key: str,
+        pdf_path: Optional[Path] = None
+    ) -> bool:
         """Check if extracted text exists for a citation key.
-        
+
         Args:
             citation_key: Citation key for the paper.
-            
+            pdf_path: Optional source PDF; when provided, stale caches are
+                reported as missing.
+
         Returns:
-            True if extracted text file exists, False otherwise.
+            True if usable extracted text exists, False otherwise.
         """
         extracted_text_path = self.extracted_text_dir / f"{citation_key}.txt"
-        return extracted_text_path.exists()
+        if not extracted_text_path.exists():
+            return False
+        if pdf_path is not None and pdf_path.exists():
+            return self.is_cached_text_fresh(citation_key, pdf_path)
+        return True
 
 
 

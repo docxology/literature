@@ -47,7 +47,9 @@ def run_meta_analysis(
     library_entries = workflow.literature_search.library_index.list_entries()
     
     # Find orphaned PDFs and include them in analysis
-    orphaned_entries = find_orphaned_pdfs(library_entries)
+    orphaned_entries = find_orphaned_pdfs(
+        library_entries, config=workflow.literature_search.config
+    )
     
     # Combine library entries with orphaned entries for comprehensive analysis
     all_entries = library_entries + orphaned_entries

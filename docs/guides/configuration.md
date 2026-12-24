@@ -50,6 +50,9 @@ export LITERATURE_MAX_PARALLEL_DOWNLOADS=4
 # PDF download timeout (seconds, larger files need more time)
 export LITERATURE_PDF_DOWNLOAD_TIMEOUT=60.0
 
+# Maximum PDF download size (MB); larger responses are aborted
+export LITERATURE_MAX_PDF_DOWNLOAD_SIZE_MB=200.0
+
 # PDF download retry settings
 export LITERATURE_DOWNLOAD_RETRY_ATTEMPTS=2
 export LITERATURE_DOWNLOAD_RETRY_DELAY=2.0
@@ -77,6 +80,15 @@ export LITERATURE_BIBTEX_FILE="data/references.bib"
 
 # JSON library index file
 export LITERATURE_LIBRARY_INDEX="data/library.json"
+
+# Generated summaries directory
+export LITERATURE_SUMMARY_DIR="data/summaries"
+
+# Extracted PDF text directory
+export LITERATURE_EXTRACTED_TEXT_DIR="data/extracted_text"
+
+# Summarization progress file
+export LITERATURE_PROGRESS_FILE="data/summarization_progress.json"
 ```
 
 ### LLM Settings

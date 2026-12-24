@@ -6,6 +6,7 @@ in the library, including download status and metadata.
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 from dataclasses import dataclass, field, asdict
 from datetime import datetime
@@ -136,16 +137,42 @@ class LibraryIndex:
 
     def _load_index(self) -> None:
         """Load index from disk if it exists."""
-        if self.index_path.exists():
-            try:
-                with open(self.index_path, 'r', encoding='utf-8') as f:
-                    data = json.load(f)
-                    for key, entry_data in data.get("entries", {}).items():
-                        self._entries[key] = LibraryEntry.from_dict(entry_data)
-                logger.info(f"Loaded {len(self._entries)} entries from library index")
-            except (json.JSONDecodeError, OSError) as e:
-                logger.warning(f"Failed to load library index: {e}")
-                self._entries = {}
+        if not self.index_path.exists():
+            return
+        try:
+            with open(self.index_path, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+            if not isinstance(data, dict):
+                raise ValueError("library index must be a JSON object")
+            entries = data.get("entries", {})
+            if not isinstance(entries, dict):
+                raise ValueError("library index 'entries' must be a JSON object")
+            for key, entry_data in entries.items():
+                self._entries[key] = LibraryEntry.from_dict(entry_data)
+            logger.info(f"Loaded {len(self._entries)} entries from library index")
+        except (json.JSONDecodeError, OSError, TypeError, ValueError, AttributeError) as e:
+            logger.warning(f"Failed to load library index: {e}")
+            self._entries = {}
+            self._preserve_corrupt_index(e)
+
+    def _preserve_corrupt_index(self, error: Exception) -> None:
+        """Move an unreadable index aside so a later save cannot overwrite it."""
+        if not self.index_path.exists():
+            return
+        stamp = datetime.now().strftime("%Y%m%dT%H%M%S%f")
+        backup_path = self.index_path.with_name(
+            f"{self.index_path.name}.corrupt-{stamp}"
+        )
+        try:
+            self.index_path.replace(backup_path)
+            logger.error(
+                f"Preserved unreadable library index at {backup_path}: {error}"
+            )
+        except OSError as move_error:
+            logger.error(
+                f"Failed to preserve unreadable library index "
+                f"{self.index_path}: {move_error}"
+            )
     
     def reload(self) -> None:
         """Reload the library index from disk.
@@ -158,7 +185,7 @@ class LibraryIndex:
         logger.debug(f"Reloaded library index from disk: {len(self._entries)} entries")
 
     def _save_index(self) -> None:
-        """Save index to disk."""
+        """Save index to disk atomically."""
         try:
             self.index_path.parent.mkdir(parents=True, exist_ok=True)
             data = {
@@ -167,8 +194,19 @@ class LibraryIndex:
                 "count": len(self._entries),
                 "entries": {key: entry.to_dict() for key, entry in self._entries.items()}
             }
-            with open(self.index_path, 'w', encoding='utf-8') as f:
-                json.dump(data, f, indent=2, ensure_ascii=False)
+            with tempfile.TemporaryDirectory(dir=self.index_path.parent) as temporary:
+                staged_index = Path(temporary) / self.index_path.name
+                with staged_index.open("w", encoding="utf-8") as stream:
+                    json.dump(data, stream, indent=2, ensure_ascii=False)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                try:
+                    existing_mode = S_IMODE(self.index_path.stat().st_mode)
+                except FileNotFoundError:
+                    pass
+                else:
+                    staged_index.chmod(existing_mode)
+                staged_index.replace(self.index_path)
             logger.debug(f"Saved library index with {len(self._entries)} entries")
         except OSError as e:
             raise FileOperationError(
@@ -455,14 +493,14 @@ class LibraryIndex:
         with_summaries = 0
         
         # Check for summaries
-        summaries_dir = Path("data/summaries")
+        summaries_dir = Path(self.config.summary_dir)
         if summaries_dir.exists():
             summary_files = set(f.stem.replace("_summary", "") for f in summaries_dir.glob("*_summary.md"))
         else:
             summary_files = set()
-        
+
         # Check PDF directory size
-        pdf_dir = Path("data/pdfs")
+        pdf_dir = Path(self.config.download_dir)
         pdf_size = 0
         pdf_count_filesystem = 0
         if pdf_dir.exists():
@@ -482,8 +520,10 @@ class LibraryIndex:
             # Count downloads
             if entry.pdf_path:
                 pdf_path = Path(entry.pdf_path)
-                if not pdf_path.is_absolute():
-                    pdf_path = Path("literature") / pdf_path
+                if not pdf_path.is_absolute() and not pdf_path.exists():
+                    fallback = Path(self.config.download_dir) / pdf_path.name
+                    if fallback.exists():
+                        pdf_path = fallback
                 if pdf_path.exists():
                     downloaded += 1
             

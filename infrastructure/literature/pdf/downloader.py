@@ -460,9 +460,40 @@ class PDFDownloader:
             # Verify we got a PDF (or at least something substantial)
             content_type = response.headers.get("Content-Type", "")
             content_length = response.headers.get("Content-Length")
+            max_download_bytes = int(
+                getattr(self.config, "max_pdf_download_size_mb", 200.0)
+                * 1024 * 1024
+            )
 
-            # Read first chunk to check for PDF magic bytes and HTML content
-            content_sample = response.content[:2048] if hasattr(response, 'content') else b''
+            if content_length:
+                try:
+                    declared_size = int(content_length)
+                except (TypeError, ValueError):
+                    declared_size = None
+                if declared_size is not None and declared_size > max_download_bytes:
+                    response.close()
+                    return (
+                        False,
+                        Exception(
+                            f"Response size {declared_size} exceeds maximum "
+                            f"{max_download_bytes} bytes"
+                        ),
+                        "file_too_large",
+                    )
+
+            # Buffer only a bounded prefix for content sniffing; the rest of
+            # the stream is written to disk without loading it into memory.
+            iterator = response.iter_content(chunk_size=8192)
+            buffered_chunks: List[bytes] = []
+            buffered_size = 0
+            for chunk in iterator:
+                if not chunk:
+                    continue
+                buffered_chunks.append(chunk)
+                buffered_size += len(chunk)
+                if buffered_size >= 2048:
+                    break
+            content_sample = b"".join(buffered_chunks)[:2048]
 
             # Enhanced validation: check both content-type header and actual content
             is_html_by_header = "text/html" in content_type.lower()
@@ -481,7 +512,28 @@ class PDFDownloader:
 
                 # Try to extract PDF URLs from the HTML content if callback provided
                 if parse_html_callback and recursion_depth < MAX_RECURSION_DEPTH:
-                    html_pdf_urls = parse_html_callback(response.content, url)
+                    html_chunks = list(buffered_chunks)
+                    html_size = buffered_size
+                    too_large = False
+                    for chunk in iterator:
+                        if not chunk:
+                            continue
+                        html_size += len(chunk)
+                        if html_size > max_download_bytes:
+                            too_large = True
+                            break
+                        html_chunks.append(chunk)
+                    if too_large:
+                        response.close()
+                        return (
+                            False,
+                            Exception(
+                                f"HTML response exceeds maximum download size "
+                                f"of {max_download_bytes} bytes"
+                            ),
+                            "file_too_large",
+                        )
+                    html_pdf_urls = parse_html_callback(b"".join(html_chunks), url)
 
                     if html_pdf_urls:
                         # Limit attempts to avoid excessive retries
@@ -533,10 +585,38 @@ class PDFDownloader:
                     logger.debug(f"Content-Type mismatch: HTML received instead of PDF")
                 return (False, Exception("Content-Type mismatch: HTML received instead of PDF"), "content_mismatch")
 
-            # Write the file
+            # Write the file, enforcing the size limit while streaming
+            bytes_written = 0
+            exceeded_limit = False
             with open(output_path, 'wb') as f:
-                for chunk in response.iter_content(chunk_size=8192):
+                for chunk in buffered_chunks:
+                    bytes_written += len(chunk)
+                    if bytes_written > max_download_bytes:
+                        exceeded_limit = True
+                        break
                     f.write(chunk)
+                if not exceeded_limit:
+                    for chunk in iterator:
+                        if not chunk:
+                            continue
+                        bytes_written += len(chunk)
+                        if bytes_written > max_download_bytes:
+                            exceeded_limit = True
+                            break
+                        f.write(chunk)
+            response.close()
+
+            if exceeded_limit:
+                if output_path.exists():
+                    output_path.unlink()
+                return (
+                    False,
+                    Exception(
+                        f"Download exceeded maximum size of "
+                        f"{max_download_bytes} bytes"
+                    ),
+                    "file_too_large",
+                )
 
             # Verify file was written and has content
             if not output_path.exists() or output_path.stat().st_size == 0:
