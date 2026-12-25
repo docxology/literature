@@ -240,7 +240,11 @@ def run_search(
     # If clear_library is True, it performs a total clear (library, PDFs, summaries, progress)
     # So we skip individual clear operations to avoid redundancy
     if clear_library:
-        result = clear_library(confirm=True, interactive=interactive)
+        result = clear_library(
+            confirm=True,
+            interactive=interactive,
+            config=workflow.literature_search.config,
+        )
         if not result["success"]:
             logger.info("Library clear cancelled")
             return 1
@@ -253,14 +257,22 @@ def run_search(
     else:
         # Individual clear operations (only if not doing total clear)
         if clear_pdfs:
-            result = clear_pdfs(confirm=True, interactive=interactive)
+            result = clear_pdfs(
+                confirm=True,
+                interactive=interactive,
+                config=workflow.literature_search.config,
+            )
             if not result["success"]:
                 logger.info("PDF clear cancelled")
                 return 1
             logger.info(f"Cleared PDFs: {result['message']}")
         
         if clear_summaries:
-            result = clear_summaries(confirm=True, interactive=interactive)
+            result = clear_summaries(
+                confirm=True,
+                interactive=interactive,
+                config=workflow.literature_search.config,
+            )
             if not result["success"]:
                 logger.info("Summary clear cancelled")
                 return 1

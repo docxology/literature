@@ -34,6 +34,7 @@ class LibraryEntry:
         source: Source database (arxiv, semanticscholar, etc.).
         url: URL to the paper.
         pdf_path: Relative path to downloaded PDF, None if not downloaded.
+        text_path: Relative path to HTML-extracted text, None if not extracted.
         added_date: ISO format date when entry was added.
         abstract: Paper abstract.
         venue: Publication venue/journal.
@@ -48,6 +49,7 @@ class LibraryEntry:
     source: str = "unknown"
     url: str = ""
     pdf_path: Optional[str] = None
+    text_path: Optional[str] = None
     added_date: str = ""
     abstract: str = ""
     venue: Optional[str] = None
@@ -363,6 +365,21 @@ class LibraryIndex:
         self._entries[citation_key].pdf_path = pdf_path
         self._save_index()
         logger.debug(f"Updated PDF path for {citation_key}: {pdf_path}")
+
+    def update_text_path(self, citation_key: str, text_path: Optional[str]) -> None:
+        """Update the extracted-text path for an entry.
+
+        Args:
+            citation_key: Citation key of the entry.
+            text_path: Relative path to HTML-extracted text, or None.
+        """
+        if citation_key not in self._entries:
+            logger.warning(f"Entry not found: {citation_key}")
+            return
+
+        self._entries[citation_key].text_path = text_path
+        self._save_index()
+        logger.debug(f"Updated text path for {citation_key}: {text_path}")
 
     def update_entry(self, entry: LibraryEntry) -> None:
         """Update an existing library entry.

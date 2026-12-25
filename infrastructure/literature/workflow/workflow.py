@@ -469,18 +469,25 @@ class LiteratureWorkflow:
 
             # Check if this download previously failed (skip unless retry_failed=True)
             if not retry_failed and self.failed_tracker.is_failed(citation_key):
-                # Check if PDF actually exists (might have been manually added)
+                # Check if PDF or extracted text actually exists (might have been manually added)
                 expected_pdf = Path(self.literature_search.config.download_dir) / f"{citation_key}.pdf"
-                if expected_pdf.exists():
-                    # PDF exists, remove from tracker
+                expected_text = Path(self.literature_search.config.extracted_text_dir) / f"{citation_key}.txt"
+                existing_path = (
+                    expected_pdf if expected_pdf.exists()
+                    else expected_text if expected_text.exists()
+                    else None
+                )
+                if existing_path:
+                    # Content exists, remove from tracker
                     self.failed_tracker.remove_successful(citation_key)
-                    logger.info(f"[DOWNLOAD {i}/{len(search_results)}] ✓ PDF exists (removed from failed tracker): {expected_pdf.name}")
-                    downloaded.append((result, expected_pdf))
+                    logger.info(f"[DOWNLOAD {i}/{len(search_results)}] ✓ File exists (removed from failed tracker): {existing_path.name}")
+                    downloaded.append((result, existing_path))
                     # Create a success result
                     download_result = DownloadResult(
                         citation_key=citation_key,
                         success=True,
-                        pdf_path=expected_pdf,
+                        pdf_path=existing_path if existing_path.suffix == ".pdf" else None,
+                        text_path=existing_path if existing_path.suffix == ".txt" else None,
                         already_existed=True,
                         result=result
                     )
@@ -507,20 +514,23 @@ class LiteratureWorkflow:
 
             paper_duration = time.time() - paper_start_time
 
-            if download_result.success and download_result.pdf_path:
+            content_path = download_result.pdf_path or download_result.text_path
+            if download_result.success and content_path:
                 # Remove from failed tracker if it was there
                 self.failed_tracker.remove_successful(citation_key)
                 
                 # Enhanced success logging with absolute path, file size, and source
-                abs_path = download_result.pdf_path.resolve()
+                abs_path = content_path.resolve()
                 file_size = abs_path.stat().st_size if abs_path.exists() else 0
                 source = result.source or "unknown"
                 
                 if download_result.already_existed:
                     logger.info(f"[DOWNLOAD {i}/{len(search_results)}] ✓ Already exists: {abs_path} ({file_size:,} bytes) [Source: {source}] - {paper_duration:.1f}s")
+                elif download_result.is_text_fallback:
+                    log_success(f"[DOWNLOAD {i}/{len(search_results)}] ✓ Extracted HTML text: {abs_path} ({file_size:,} bytes) [Source: {source}] - {paper_duration:.1f}s")
                 else:
                     log_success(f"[DOWNLOAD {i}/{len(search_results)}] ✓ Downloaded: {abs_path} ({file_size:,} bytes) [Source: {source}] - {paper_duration:.1f}s")
-                downloaded.append((result, download_result.pdf_path))
+                downloaded.append((result, content_path))
             elif download_result.failure_reason == "no_pdf_url":
                 source = result.source or "unknown"
                 logger.warning(f"[DOWNLOAD {i}/{len(search_results)}] ✗ No PDF URL available: {result.title[:50]}... [Source: {source}] - {paper_duration:.1f}s")
@@ -592,11 +602,12 @@ class LiteratureWorkflow:
                         citation_key, download_result = future.result()
                         all_results.append(download_result)
 
-                        if download_result.success and download_result.pdf_path:
+                        content_path = download_result.pdf_path or download_result.text_path
+                        if download_result.success and content_path:
                             # Remove from failed tracker if it was there
                             self.failed_tracker.remove_successful(citation_key)
                             
-                            abs_path = download_result.pdf_path.resolve()
+                            abs_path = content_path.resolve()
                             file_size = abs_path.stat().st_size if abs_path.exists() else 0
                             source = result.source or "unknown"
                             
@@ -605,12 +616,17 @@ class LiteratureWorkflow:
                                     f"{progress_indicator} ✓ Already exists: {abs_path.name} "
                                     f"({file_size:,} bytes) [Source: {source}]"
                                 )
+                            elif download_result.is_text_fallback:
+                                log_success(
+                                    f"{progress_indicator} ✓ Extracted HTML text: {abs_path.name} "
+                                    f"({file_size:,} bytes) [Source: {source}]"
+                                )
                             else:
                                 log_success(
                                     f"{progress_indicator} ✓ Downloaded: {abs_path.name} "
                                     f"({file_size:,} bytes) [Source: {source}]"
                                 )
-                            downloaded.append((result, download_result.pdf_path))
+                            downloaded.append((result, content_path))
                         elif download_result.failure_reason == "skipped_previous_failure":
                             # Skipped due to previous failure
                             failure_data = self.failed_tracker.load_failed().get(citation_key, {})
@@ -697,8 +713,9 @@ class LiteratureWorkflow:
 
         # Check if this download previously failed (skip unless retry_failed=True)
         if not retry_failed and self.failed_tracker.is_failed(citation_key):
-            # Check if PDF actually exists (might have been manually added)
+            # Check if PDF or extracted text actually exists (might have been manually added)
             expected_pdf = Path(self.literature_search.config.download_dir) / f"{citation_key}.pdf"
+            expected_text = Path(self.literature_search.config.extracted_text_dir) / f"{citation_key}.txt"
             if expected_pdf.exists():
                 # PDF exists, remove from tracker
                 self.failed_tracker.remove_successful(citation_key)
@@ -707,6 +724,16 @@ class LiteratureWorkflow:
                     citation_key=citation_key,
                     success=True,
                     pdf_path=expected_pdf,
+                    already_existed=True,
+                    result=result
+                )
+            if expected_text.exists():
+                self.failed_tracker.remove_successful(citation_key)
+                logger.debug(f"Extracted text exists (removed from failed tracker): {expected_text.name}")
+                return citation_key, DownloadResult(
+                    citation_key=citation_key,
+                    success=True,
+                    text_path=expected_text,
                     already_existed=True,
                     result=result
                 )

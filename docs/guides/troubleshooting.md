@@ -421,8 +421,7 @@ print(f"Timeout: {llm_config.timeout}")
 
 **Configuration Precedence:**
 1. Environment variables (highest priority)
-2. Configuration files (YAML)
-3. Default values (in code)
+2. Default values (in code)
 
 ### Invalid Configuration Values
 

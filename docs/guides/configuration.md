@@ -4,10 +4,18 @@ Guide to configuring the Literature Search and Management System.
 
 ## Configuration Methods
 
-The system supports three configuration methods (in priority order):
+The system supports two configuration sources for literature settings:
 1. **Environment variables** (highest priority)
-2. **Configuration files** (YAML)
-3. **Default values** (in code)
+2. **Default values** (in code)
+
+You can also construct `LiteratureConfig` directly in Python; explicit
+constructor arguments take precedence over the values loaded by
+`LiteratureConfig.from_env()`.
+
+YAML is only used for the optional paper-selection file
+(`literature/paper_selection.yaml`), which chooses which papers an LLM
+operation processes. It is not a general configuration source for
+`LiteratureConfig`.
 
 ## Environment Variables
 
