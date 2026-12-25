@@ -167,6 +167,30 @@ class TestDataAggregator:
         assert len(metadata.sources) > 0
         assert metadata.dois_available == len(sample_entries)
 
+    def test_configured_extracted_text_dir_is_used(self, tmp_path, sample_entries):
+        """Meta-analysis reads extracted text from the configured directory."""
+        config = LiteratureConfig(
+            library_index_file=str(tmp_path / "library.json"),
+            extracted_text_dir=str(tmp_path / "custom_text"),
+        )
+        aggregator = DataAggregator(config)
+        text_dir = Path(config.extracted_text_dir)
+        text_dir.mkdir(parents=True)
+        for entry in sample_entries:
+            (text_dir / f"{entry.citation_key}.txt").write_text(
+                f"Extracted text for {entry.title}"
+            )
+
+        metrics = aggregator.validate_data_quality(entries=sample_entries)
+        assert metrics["has_extracted_text"] == len(sample_entries)
+        assert metrics["extracted_text_coverage"] == 100.0
+        assert metrics["sufficient_for_pca"] is True
+
+        corpus = aggregator.prepare_text_corpus(entries=sample_entries)
+        assert corpus.texts == [
+            f"Extracted text for {entry.title}" for entry in sample_entries
+        ]
+
     def test_prepare_text_corpus(self, aggregator, tmp_path):
         """Test text corpus preparation."""
         # Create extracted text directory

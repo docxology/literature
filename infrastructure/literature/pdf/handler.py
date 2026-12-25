@@ -204,14 +204,25 @@ class PDFHandler:
                     filename += '.pdf'
 
         output_path = Path(self.config.download_dir) / filename
+        citation_key = Path(filename).stem
+        existing_text_path = (
+            Path(self.config.extracted_text_dir) / f"{citation_key}.txt"
+        )
 
         if output_path.exists():
             logger.info(f"PDF already exists: {output_path}")
             # Update library index with path if available
             if result and self._library_index:
-                citation_key = filename.replace('.pdf', '')
                 self._library_index.update_pdf_path(citation_key, str(output_path))
             return output_path
+
+        if existing_text_path.exists():
+            logger.info(f"Extracted text already exists: {existing_text_path}")
+            if result and self._library_index:
+                self._library_index.update_text_path(
+                    citation_key, str(existing_text_path)
+                )
+            return existing_text_path
 
         # Build list of URLs to try (primary + transformed + Unpaywall fallback)
         urls_to_try: List[str] = []
@@ -380,7 +391,10 @@ class PDFHandler:
             logger.info(f"PDF download failed, attempting HTML text extraction as fallback...")
             
             # Try to fetch HTML content from the first URL that returned HTML
-            html_text_path = output_path.with_suffix('.txt')
+            html_text_path = (
+                Path(self.config.extracted_text_dir)
+                / f"{citation_key}.txt"
+            )
             html_extracted = False
             
             # Try URLs in order until we successfully extract HTML text
@@ -414,10 +428,11 @@ class PDFHandler:
                                     # Save extracted text
                                     self._html_extractor.save_extracted_text(extracted_text, html_text_path)
                                     
-                                    # Update library index with text path (similar to PDF path)
+                                    # Record the text location in the library index
                                     if result and self._library_index:
-                                        citation_key = filename.replace('.pdf', '')
-                                        # Note: We don't update pdf_path for HTML text, but we could track it separately
+                                        self._library_index.update_text_path(
+                                            citation_key, str(html_text_path)
+                                        )
                                         logger.info(f"Extracted HTML text saved to {html_text_path} ({len(extracted_text):,} characters)")
                                     
                                     logger.info(f"✓ Extracted HTML text: {html_text_path.name} ({len(extracted_text):,} characters) [Source: {source or 'unknown'}]")

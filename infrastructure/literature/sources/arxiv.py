@@ -22,7 +22,7 @@ logger = get_logger(__name__)
 class ArxivSource(LiteratureSource):
     """Client for arXiv API with standardized retry logic."""
 
-    BASE_URL = "http://export.arxiv.org/api/query"
+    BASE_URL = "https://export.arxiv.org/api/query"
     TITLE_SIMILARITY_THRESHOLD = 0.7  # Minimum similarity for title match
 
     @staticmethod

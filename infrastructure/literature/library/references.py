@@ -158,9 +158,9 @@ class ReferenceManager:
             f"  title={{{self._escape_bibtex_value(result.title)}}}",
             f"  author={{{self._escape_bibtex_value(' and '.join(result.authors))}}}",
             f"  year={{{result.year}}}" if result.year else None,
-            f"  url={{{result.url}}}",
+            f"  url={{{self._escape_bibtex_value(result.url)}}}",
             f"  abstract={{{self._escape_bibtex_value(result.abstract)}}}" if result.abstract else None,
-            f"  doi={{{result.doi}}}" if result.doi else None,
+            f"  doi={{{self._escape_bibtex_value(result.doi)}}}" if result.doi else None,
             f"  journal={{{self._escape_bibtex_value(result.venue)}}}" if result.venue else None
         ]
         

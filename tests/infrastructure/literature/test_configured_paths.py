@@ -13,7 +13,8 @@ from infrastructure.literature.summarization.orchestrator import (
     find_papers_needing_summary,
     get_library_analysis,
 )
-from infrastructure.literature.workflow.workflow import LiteratureWorkflow
+from infrastructure.literature.workflow import LiteratureWorkflow, WorkflowResult
+from infrastructure.literature.workflow.operations.search import run_search
 
 
 def make_config(tmp_path: Path) -> LiteratureConfig:
@@ -110,3 +111,75 @@ class TestOrchestratorConfiguredPaths:
         summary_path = workflow._get_summary_path("paper2024test")
 
         assert summary_path == Path(config.summary_dir) / "paper2024test_summary.md"
+
+
+class TestRunSearchClearUsesConfiguredPaths:
+    def _prepare(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        config = make_config(tmp_path)
+
+        default_pdf = tmp_path / "data" / "pdfs" / "default2024paper.pdf"
+        default_pdf.parent.mkdir(parents=True)
+        default_pdf.write_bytes(b"%PDF-1.4 default")
+        default_summary = tmp_path / "data" / "summaries" / "default2024paper_summary.md"
+        default_summary.parent.mkdir(parents=True)
+        default_summary.write_text("default summary")
+        default_library = tmp_path / "data" / "library.json"
+        default_library.write_text('{"version": "1.0", "entries": {}}')
+
+        custom_pdf = Path(config.download_dir) / "custom2024paper.pdf"
+        custom_pdf.parent.mkdir(parents=True)
+        custom_pdf.write_bytes(b"%PDF-1.4 custom")
+        custom_summary = Path(config.summary_dir) / "custom2024paper_summary.md"
+        custom_summary.parent.mkdir(parents=True)
+        custom_summary.write_text("custom summary")
+
+        search = LiteratureSearch(config)
+        workflow = LiteratureWorkflow(search)
+        monkeypatch.setattr(
+            workflow,
+            "execute_search_and_summarize",
+            lambda **kwargs: WorkflowResult(keywords=["test"]),
+        )
+        monkeypatch.setattr(search, "get_source_health_status", lambda: {})
+        return workflow, default_pdf, default_summary, default_library, custom_pdf, custom_summary
+
+    def _run(self, workflow, **flags):
+        return run_search(
+            workflow,
+            keywords=["test"],
+            limit=1,
+            interactive=False,
+            sources=["arxiv"],
+            **flags,
+        )
+
+    def test_clear_pdfs_uses_configured_download_dir(self, tmp_path, monkeypatch):
+        (workflow, default_pdf, _, _, custom_pdf, _
+        ) = self._prepare(tmp_path, monkeypatch)
+
+        assert self._run(workflow, clear_pdfs=True) == 0
+
+        assert not custom_pdf.exists()
+        assert default_pdf.exists()
+
+    def test_clear_summaries_uses_configured_summary_dir(self, tmp_path, monkeypatch):
+        (workflow, _, default_summary, _, _, custom_summary
+        ) = self._prepare(tmp_path, monkeypatch)
+
+        assert self._run(workflow, clear_summaries=True) == 0
+
+        assert not custom_summary.exists()
+        assert default_summary.exists()
+
+    def test_clear_library_uses_configured_paths(self, tmp_path, monkeypatch):
+        (workflow, default_pdf, default_summary, default_library, custom_pdf, custom_summary
+        ) = self._prepare(tmp_path, monkeypatch)
+
+        assert self._run(workflow, clear_library=True) == 0
+
+        assert not custom_pdf.exists()
+        assert not custom_summary.exists()
+        assert default_pdf.exists()
+        assert default_summary.exists()
+        assert default_library.exists()

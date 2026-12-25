@@ -117,12 +117,18 @@ class DownloadResult:
     citation_key: str
     success: bool
     pdf_path: Optional[Path] = None
+    text_path: Optional[Path] = None
     failure_reason: Optional[str] = None  # "no_pdf_url", "access_denied", "network_error", "timeout"
     failure_message: Optional[str] = None
     attempted_urls: List[str] = field(default_factory=list)
     result: Optional[SearchResult] = None
     already_existed: bool = False  # True if PDF was already downloaded
     
+    @property
+    def is_text_fallback(self) -> bool:
+        """Check whether the successful result is HTML-extracted text."""
+        return self.success and self.text_path is not None and self.pdf_path is None
+
     @property
     def is_retriable(self) -> bool:
         """Check if this download failure might succeed on retry.
@@ -138,6 +144,7 @@ class DownloadResult:
             "citation_key": self.citation_key,
             "success": self.success,
             "pdf_path": str(self.pdf_path) if self.pdf_path else None,
+            "text_path": str(self.text_path) if self.text_path else None,
             "failure_reason": self.failure_reason,
             "failure_message": self.failure_message,
             "attempted_urls": self.attempted_urls,
@@ -456,18 +463,28 @@ class LiteratureSearch:
             result.title, result.authors, result.year
         )
         
-        # Check if PDF already exists before attempting download
+        # Check if PDF or HTML-extracted text already exists before attempting download
         expected_pdf_path = Path(self.config.download_dir) / f"{citation_key}.pdf"
-        already_existed = expected_pdf_path.exists()
+        expected_text_path = Path(self.config.extracted_text_dir) / f"{citation_key}.txt"
+        already_existed = expected_pdf_path.exists() or expected_text_path.exists()
 
         # Attempt download - pass pdf_url even if None (fallbacks will handle it)
         attempted_urls = [result.pdf_url] if result.pdf_url else []
         try:
-            pdf_path = self.pdf_handler.download_pdf(result.pdf_url, result=result)
+            downloaded_path = self.pdf_handler.download_pdf(result.pdf_url, result=result)
+            if downloaded_path.suffix.lower() == ".txt":
+                return DownloadResult(
+                    citation_key=citation_key,
+                    success=True,
+                    text_path=downloaded_path,
+                    attempted_urls=attempted_urls,
+                    result=result,
+                    already_existed=already_existed
+                )
             return DownloadResult(
                 citation_key=citation_key,
                 success=True,
-                pdf_path=pdf_path,
+                pdf_path=downloaded_path,
                 attempted_urls=attempted_urls,
                 result=result,
                 already_existed=already_existed

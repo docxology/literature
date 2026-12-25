@@ -168,7 +168,7 @@ class TestArxivSourceTitleSearch:
         source = ArxivSource(config)
         
         assert source.TITLE_SIMILARITY_THRESHOLD == 0.7
-        assert source.BASE_URL == "http://export.arxiv.org/api/query"
+        assert source.BASE_URL == "https://export.arxiv.org/api/query"
 
     def test_search_by_title_returns_none_for_no_match(self, tmp_path):
         """Test search_by_title returns None when no match found."""

@@ -114,7 +114,7 @@ class DataAggregator:
         has_pdf = sum(1 for e in entries if e.pdf_path)
         
         # Check for extracted text
-        extracted_text_dir = Path("data/extracted_text")
+        extracted_text_dir = Path(self.config.extracted_text_dir)
         has_extracted_text = sum(
             1 for e in entries 
             if (extracted_text_dir / f"{e.citation_key}.txt").exists()
@@ -377,7 +377,7 @@ class DataAggregator:
         logger.debug(f"Preparing text corpus from {len(entries)} entries...")
         
         if extracted_text_dir is None:
-            extracted_text_dir = Path("data/extracted_text")
+            extracted_text_dir = Path(self.config.extracted_text_dir)
         
         citation_keys: List[str] = []
         texts: List[str] = []

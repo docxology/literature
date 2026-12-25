@@ -80,6 +80,28 @@ def get_pdf_path_for_entry(
     return None
 
 
+def _get_extracted_text_path(
+    entry: LibraryEntry,
+    config: Optional["LiteratureConfig"] = None
+) -> Optional[Path]:
+    """Get an existing extracted-text path for a library entry."""
+    if config is None:
+        from infrastructure.literature.core.config import LiteratureConfig
+
+        config = LiteratureConfig.from_env()
+
+    if entry.text_path:
+        stored_path = Path(entry.text_path)
+        if stored_path.exists():
+            return stored_path
+
+    expected_text = Path(config.extracted_text_dir) / f"{entry.citation_key}.txt"
+    if expected_text.exists():
+        return expected_text
+
+    return None
+
+
 def find_papers_needing_pdf(
     library_entries: List[LibraryEntry],
     failed_tracker: Optional[FailedDownloadTracker] = None,
@@ -104,6 +126,9 @@ def find_papers_needing_pdf(
     for entry in library_entries:
         pdf_path = get_pdf_path_for_entry(entry, config=config)
         if not pdf_path or not pdf_path.exists():
+            # HTML-only entries are satisfied by their extracted text.
+            if _get_extracted_text_path(entry, config=config) is not None:
+                continue
             # Check if this entry has a previously failed download
             if failed_tracker and not retry_failed and failed_tracker.is_failed(entry.citation_key):
                 skipped_count += 1

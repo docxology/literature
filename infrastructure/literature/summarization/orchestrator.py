@@ -26,8 +26,24 @@ def _resolve_config(config: Optional[LiteratureConfig] = None) -> LiteratureConf
     return config if config is not None else LiteratureConfig.from_env()
 
 
-def _resolve_entry_pdf_path(entry: LibraryEntry, pdf_dir: Path) -> Optional[Path]:
-    """Locate an entry's PDF using its stored path or configured directory."""
+def _resolve_entry_text_path(entry: LibraryEntry, text_dir: Path) -> Optional[Path]:
+    """Locate an entry's extracted text using its stored path or directory."""
+    if entry.text_path:
+        stored_path = Path(entry.text_path)
+        if stored_path.exists():
+            return stored_path
+    expected = text_dir / f"{entry.citation_key}.txt"
+    if expected.exists():
+        return expected
+    return None
+
+
+def _resolve_entry_pdf_path(
+    entry: LibraryEntry,
+    pdf_dir: Path,
+    text_dir: Optional[Path] = None,
+) -> Optional[Path]:
+    """Locate an entry's PDF, or its extracted text when provided."""
     if entry.pdf_path:
         stored_path = Path(entry.pdf_path)
         if stored_path.exists():
@@ -35,6 +51,8 @@ def _resolve_entry_pdf_path(entry: LibraryEntry, pdf_dir: Path) -> Optional[Path
     expected = pdf_dir / f"{entry.citation_key}.pdf"
     if expected.exists():
         return expected
+    if text_dir is not None:
+        return _resolve_entry_text_path(entry, text_dir)
     return None
 
 
@@ -50,13 +68,18 @@ def find_papers_needing_extraction(
     config = _resolve_config(config)
     extractor = TextExtractor(config=config)
     pdf_dir = Path(config.download_dir)
+    text_dir = Path(config.extracted_text_dir)
     papers_needing_extraction = []
     
     for entry in library_entries:
-        pdf_path = _resolve_entry_pdf_path(entry, pdf_dir)
+        pdf_path = _resolve_entry_pdf_path(entry, pdf_dir, text_dir=text_dir)
         if not pdf_path or not pdf_path.exists():
             continue
-        
+
+        # Text-only entries (HTML fallback) already have their extracted text.
+        if pdf_path.suffix.lower() != ".pdf":
+            continue
+
         # Check if a fresh extracted text already exists
         if extractor.has_extracted_text(entry.citation_key, pdf_path=pdf_path):
             continue
@@ -88,16 +111,20 @@ def find_papers_needing_summary(
     config = _resolve_config(config)
     extractor = TextExtractor(config=config)
     pdf_dir = Path(config.download_dir)
+    text_dir = Path(config.extracted_text_dir)
     summary_dir = Path(config.summary_dir)
     papers_needing_summary = []
     
     for entry in library_entries:
-        pdf_path = _resolve_entry_pdf_path(entry, pdf_dir)
+        pdf_path = _resolve_entry_pdf_path(entry, pdf_dir, text_dir=text_dir)
         if not pdf_path or not pdf_path.exists():
             continue
-        
-        # Check if extracted text exists (required for summarization)
-        if not extractor.has_extracted_text(entry.citation_key, pdf_path=pdf_path):
+
+        # Check if extracted text exists (required for summarization).
+        # HTML-only entries already point at their extracted text file.
+        if pdf_path.suffix.lower() == ".pdf" and not extractor.has_extracted_text(
+            entry.citation_key, pdf_path=pdf_path
+        ):
             logger.debug(
                 f"[{entry.citation_key}] Skipping summarization - no extracted text found. "
                 f"Run extraction step first."
@@ -204,7 +231,8 @@ def get_library_analysis(
         
         pdf_path = _resolve_entry_pdf_path(entry, pdfs_dir)
         has_pdf = pdf_path is not None and pdf_path.exists()
-        has_extracted_text = (extracted_text_dir / f"{citation_key}.txt").exists()
+        text_path = _resolve_entry_text_path(entry, extracted_text_dir)
+        has_extracted_text = text_path is not None
         has_summary = (summaries_dir / f"{citation_key}_summary.md").exists()
         
         # Categorize
@@ -221,6 +249,13 @@ def get_library_analysis(
             else:
                 papers_needing_extraction += 1
                 pdf_no_extracted_text += 1
+        elif has_extracted_text:
+            papers_with_extracted_text += 1
+            if has_summary:
+                papers_with_summary += 1
+                summary_no_pdf += 1
+            else:
+                papers_needing_summary += 1
         else:
             if has_summary:
                 summary_no_pdf += 1
@@ -269,12 +304,38 @@ def find_papers_needing_processing(
     from infrastructure.literature.workflow.operations.download import find_papers_needing_pdf
     config = _resolve_config(config)
     extractor = TextExtractor(config=config)
+    pdf_dir = Path(config.download_dir)
+    text_dir = Path(config.extracted_text_dir)
     summary_dir = Path(config.summary_dir)
-    
+
+    need_extraction = []
+    need_summary = []
+    for entry in library_entries:
+        pdf_path = _resolve_entry_pdf_path(entry, pdf_dir)
+        if (
+            pdf_path is not None
+            and pdf_path.exists()
+            and pdf_path.suffix.lower() == ".pdf"
+            and not extractor.has_extracted_text(entry.citation_key, pdf_path=pdf_path)
+        ):
+            need_extraction.append(entry)
+
+        content_path = _resolve_entry_pdf_path(
+            entry, pdf_dir, text_dir=text_dir
+        )
+        if content_path is None or not content_path.exists():
+            continue
+        if content_path.suffix.lower() == ".pdf" and not extractor.has_extracted_text(
+            entry.citation_key, pdf_path=content_path
+        ):
+            continue
+        if not (summary_dir / f"{entry.citation_key}_summary.md").exists():
+            need_summary.append(entry)
+
     return {
         'need_pdf': find_papers_needing_pdf(library_entries, config=config),
-        'need_extraction': [e for e in library_entries if e.pdf_path and not extractor.has_extracted_text(e.citation_key)],
-        'need_summary': [e for e in library_entries if e.pdf_path and extractor.has_extracted_text(e.citation_key) and not (summary_dir / f"{e.citation_key}_summary.md").exists()]
+        'need_extraction': need_extraction,
+        'need_summary': need_summary
     }
 
 

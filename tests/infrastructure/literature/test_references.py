@@ -86,6 +86,19 @@ class TestBibtexEscaping:
         assert r"\{Doe\}" in content
         assert unescaped_brace_count(content) % 2 == 0
 
+    def test_url_and_doi_are_escaped(self, tmp_path):
+        config = make_config(tmp_path)
+        manager = ReferenceManager(config)
+        result = make_result(doi="10.1234/a&b%c")
+        result.url = "https://example.com/a?x=1&y=2%20z"
+
+        manager.add_reference(result)
+        content = Path(config.bibtex_file).read_text()
+
+        assert r"url={https://example.com/a?x=1\&y=2\%20z}" in content
+        assert r"doi={10.1234/a\&b\%c}" in content
+        assert unescaped_brace_count(content) % 2 == 0
+
     def test_escaped_entries_round_trip_through_remove(self, tmp_path):
         config = make_config(tmp_path)
         manager = ReferenceManager(config)
