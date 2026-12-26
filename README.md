@@ -23,3 +23,7 @@ This repository is archived on Zenodo. If you use this software in your research
 ## License
 
 Apache License 2.0
+
+## Testing
+
+Run the test suite with the commands recorded in [docs/verification.md](docs/verification.md).
