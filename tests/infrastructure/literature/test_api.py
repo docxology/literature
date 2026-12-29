@@ -43,10 +43,10 @@ class TestArxivSource:
         assert results == []  # Should handle gracefully
 
     @pytest.mark.integration
+    @pytest.mark.requires_network
     def test_search_network_call(self, mock_config):
         """Integration test for actual Arxiv API call."""
         source = ArxivSource(mock_config)
-        # This would make real network calls - skip in normal testing
         results = source.search("machine learning", limit=1)
         # Just check that it returns a list (may be empty if rate limited)
         assert isinstance(results, list)

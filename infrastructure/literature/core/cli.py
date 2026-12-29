@@ -25,14 +25,14 @@ def _library_config() -> LiteratureConfig:
 
 def search_command(args):
     """Handle literature search command."""
-    config = LiteratureConfig()
+    config = LiteratureConfig.from_env()
     manager = LiteratureSearch(config)
 
     print(f"Searching for: {args.query}...")
     results = manager.search(
         query=args.query,
         sources=args.sources.split(",") if args.sources else None,
-        limit=args.limit
+        limit=args.limit if args.limit is not None else config.default_limit
     )
 
     if not results:
@@ -164,7 +164,8 @@ def main():
     search_parser = subparsers.add_parser("search", help="Search for papers")
     search_parser.add_argument("query", help="Search query")
     search_parser.add_argument(
-        "--limit", type=int, default=10, help="Maximum results (default: 10)"
+        "--limit", type=int, default=os.environ.get("LITERATURE_DEFAULT_LIMIT", 10),
+        help="Maximum results per source (default: LITERATURE_DEFAULT_LIMIT or 10)"
     )
     search_parser.add_argument(
         "--sources",

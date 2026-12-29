@@ -216,6 +216,27 @@ class LibraryIndex:
                 context={"path": str(self.index_path)}
             )
 
+    @staticmethod
+    def citation_key_base(title: str, authors: List[str], year: Optional[int]) -> str:
+        """Build the common index and BibTeX key before collision handling."""
+        first_author = authors[0].strip() if authors else ""
+        if "," in first_author:
+            surname = first_author.split(",", 1)[0]
+        else:
+            surname = first_author.split()[-1] if first_author else ""
+        author_part = "".join(c for c in surname.lower() if c.isalnum()) or "anonymous"
+        year_part = str(year) if year else "nodate"
+
+        skip_words = {"a", "an", "the", "on", "in", "of", "for", "to", "and", "with"}
+        title_word = "paper"
+        for word in title.lower().split():
+            clean_word = "".join(c for c in word if c.isalnum())
+            if clean_word and clean_word not in skip_words:
+                title_word = clean_word
+                break
+
+        return f"{author_part}{year_part}{title_word}"
+
     def generate_citation_key(self, title: str, authors: List[str], year: Optional[int]) -> str:
         """Generate a consistent citation key.
         
@@ -229,34 +250,19 @@ class LibraryIndex:
         Returns:
             Citation key string.
         """
-        # Get first author's last name
-        if authors:
-            first_author = authors[0]
-            # Handle "First Last" or "Last, First" formats
-            parts = first_author.replace(",", " ").split()
-            author_part = parts[-1].lower() if parts else "anonymous"
-        else:
-            author_part = "anonymous"
-        
-        # Sanitize author part
-        author_part = "".join(c for c in author_part if c.isalnum())
-        
-        # Year part
-        year_part = str(year) if year else "nodate"
-        
-        # First significant word from title
-        title_words = title.lower().split()
-        # Skip common words
-        skip_words = {"a", "an", "the", "on", "in", "of", "for", "to", "and", "with"}
-        title_word = "paper"
-        for word in title_words:
-            clean_word = "".join(c for c in word if c.isalnum())
-            if clean_word and clean_word not in skip_words:
-                title_word = clean_word
-                break
-        
-        base_key = f"{author_part}{year_part}{title_word}"
-        
+        # Entries indexed before surname normalization may have a given-name key.
+        if authors and "," in authors[0]:
+            normalized_title = title.lower().strip()
+            for existing_key, existing in self._entries.items():
+                if (
+                    existing.year == year
+                    and existing.authors[:1] == authors[:1]
+                    and existing.title.lower().strip() == normalized_title
+                ):
+                    return existing_key
+
+        base_key = self.citation_key_base(title, authors, year)
+
         # Handle duplicates by adding suffix
         key = base_key
         suffix = 1

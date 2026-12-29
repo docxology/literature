@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import re
 import time
+from dataclasses import replace
 from pathlib import Path
-from typing import Callable, List, Optional, Tuple, TYPE_CHECKING
+from typing import Any, Callable, Dict, List, Optional, Tuple, TYPE_CHECKING
 
 from infrastructure.core.logging_utils import get_logger
 from infrastructure.core.exceptions import ContextLimitError
@@ -235,14 +236,19 @@ class MultiStageSummarizer:
         self,
         context: SummarizationContext,
         metadata: dict,
-        progress_callback: Optional[Callable[[SummarizationProgressEvent], None]] = None
+        progress_callback: Optional[Callable[[SummarizationProgressEvent], None]] = None,
+        *,
+        temperature: Optional[float] = None,
+        max_tokens: Optional[int] = None,
     ) -> str:
-        """Generate initial draft summary.
+        """Generate a draft, selecting the mode for the available context.
         
         Args:
             context: Structured context from paper.
             metadata: Paper metadata (title, authors, year, source).
             progress_callback: Optional callback for progress events.
+            temperature: Optional regeneration temperature for either mode.
+            max_tokens: Optional output limit for each generation.
             
         Returns:
             Draft summary text.
@@ -253,6 +259,8 @@ class MultiStageSummarizer:
             logger.warning("citation_key missing from metadata, using fallback 'unknown'")
             citation_key = 'unknown'
         
+        overrides = {"temperature": temperature, "max_tokens": max_tokens}
+
         # Check if we should use two-stage mode based on text size threshold
         use_two_stage_by_size = (
             self.two_stage_enabled and 
@@ -264,7 +272,7 @@ class MultiStageSummarizer:
                 f"[{citation_key}] Text size ({len(context.full_text):,} chars) exceeds threshold "
                 f"({self.two_stage_threshold:,} chars), using two-stage mode..."
             )
-            return self._generate_draft_two_stage(context, metadata, progress_callback)
+            return self._generate_draft_two_stage(context, metadata, progress_callback, **overrides)
         
         # Try single-stage mode first, but check if prompt will fit
         logger.info(f"[{citation_key}] Generating draft summary (single-stage mode, full paper context)...")
@@ -280,7 +288,7 @@ class MultiStageSummarizer:
                     f"({prompt_tokens:,} tokens > {available_tokens:,} available). "
                     f"Automatically switching to two-stage mode..."
                 )
-                return self._generate_draft_two_stage(context, metadata, progress_callback)
+                return self._generate_draft_two_stage(context, metadata, progress_callback, **overrides)
             else:
                 logger.error(
                     f"[{citation_key}] Prompt too large for context window "
@@ -291,21 +299,44 @@ class MultiStageSummarizer:
                 # Will raise ContextLimitError when trying to add message
                 # This allows the error to propagate with proper context
         
-        return self._generate_draft_single_stage(context, metadata, progress_callback)
+        return self._generate_draft_single_stage(context, metadata, progress_callback, **overrides)
+
+    def _draft_options(
+        self,
+        metadata: dict,
+        temperature: Optional[float],
+        max_tokens: Optional[int],
+        has_repetition_issue: bool = False,
+    ) -> "GenerationOptions":
+        """Apply regeneration settings over the model's draft defaults."""
+        options = get_model_aware_generation_options(
+            self.llm_client, metadata, stage="draft", has_repetition_issue=has_repetition_issue
+        )
+        if temperature is not None:
+            options.temperature = temperature
+        if max_tokens is not None:
+            options.max_tokens = max_tokens
+        return options
     
     def _generate_draft_single_stage(
         self,
         context: SummarizationContext,
         metadata: dict,
         progress_callback: Optional[Callable[[SummarizationProgressEvent], None]] = None,
-        has_repetition_issue: bool = False
+        has_repetition_issue: bool = False,
+        *,
+        temperature: Optional[float] = None,
+        max_tokens: Optional[int] = None,
     ) -> str:
-        """Generate draft summary using single-stage mode (original method).
+        """Generate a draft with optional regeneration settings.
         
         Args:
             context: Structured context from paper.
             metadata: Paper metadata.
             progress_callback: Optional callback for progress events.
+            has_repetition_issue: Lower the model's default temperature for repetition.
+            temperature: Override the model-aware temperature for this draft.
+            max_tokens: Override the model-aware output limit for this draft.
             
         Returns:
             Draft summary text.
@@ -373,10 +404,8 @@ class MultiStageSummarizer:
             raise
         
         # Get model-aware generation options (with repetition handling)
-        gen_options = get_model_aware_generation_options(
-            self.llm_client, metadata, stage="draft", has_repetition_issue=has_repetition_issue
-        )
-        
+        gen_options = self._draft_options(metadata, temperature, max_tokens, has_repetition_issue)
+
         # Generate summary using streaming with progress updates
         try:
             draft = stream_with_progress(
@@ -474,7 +503,10 @@ class MultiStageSummarizer:
         self,
         context: SummarizationContext,
         metadata: dict,
-        progress_callback: Optional[Callable[[SummarizationProgressEvent], None]] = None
+        progress_callback: Optional[Callable[[SummarizationProgressEvent], None]] = None,
+        *,
+        temperature: Optional[float] = None,
+        max_tokens: Optional[int] = None,
     ) -> str:
         """Generate draft summary using two-stage mode (chunk → summarize chunks → final summary).
         
@@ -482,6 +514,8 @@ class MultiStageSummarizer:
             context: Structured context from paper.
             metadata: Paper metadata.
             progress_callback: Optional callback for progress events.
+            temperature: Override the temperature for chunks and final synthesis.
+            max_tokens: Override the output limit for chunks and final synthesis.
             
         Returns:
             Draft summary text.
@@ -529,7 +563,8 @@ class MultiStageSummarizer:
                 message=f"Summarizing {chunking_result.total_chunks} chunks..."
             ))
         
-        chunk_summaries = []
+        # Keep a slot for every source chunk so gaps do not renumber later evidence.
+        chunk_summaries = [""] * chunking_result.total_chunks
         for i, chunk in enumerate(chunking_result.chunks):
             chunk_num = i + 1
             logger.info(
@@ -567,13 +602,7 @@ class MultiStageSummarizer:
             chunk_metadata['chunk_info'] = f"Chunk {chunk_num} of {chunking_result.total_chunks}"
             chunk_prompt = self.prompt_builder.build_draft_prompt(chunk_context, chunk_metadata)
             
-            # Get generation options for chunk
-            chunk_metadata = metadata.copy()
-            chunk_gen_options = get_model_aware_generation_options(
-                self.llm_client, chunk_metadata, stage="draft", has_repetition_issue=False
-            )
-            
-            # Summarize chunk
+            # Each excerpt is independent of the preceding chat history.
             try:
                 chunk_summary = stream_with_progress(
                     llm_client=self.llm_client,
@@ -582,11 +611,12 @@ class MultiStageSummarizer:
                     citation_key=f"{citation_key}_chunk{chunk_num}",
                     stage="chunk_summarization",
                     update_interval=5.0,
-                    options=chunk_gen_options
+                    options=self._draft_options(chunk_metadata, temperature, max_tokens),
+                    reset_context=True,
                 )
                 
                 if chunk_summary and chunk_summary.strip():
-                    chunk_summaries.append(chunk_summary)
+                    chunk_summaries[i] = chunk_summary
                     logger.info(
                         f"[{citation_key}] Chunk {chunk_num} summarized: {len(chunk_summary.split())} words"
                     )
@@ -596,21 +626,25 @@ class MultiStageSummarizer:
                 logger.error(f"[{citation_key}] Failed to summarize chunk {chunk_num}: {e}")
                 # Continue with other chunks
         
-        if not chunk_summaries:
-            raise ValueError(f"No chunk summaries generated for {citation_key}")
-        
+        missing_chunks = [i for i, summary in enumerate(chunk_summaries, 1) if not summary]
+        summarized = chunking_result.total_chunks - len(missing_chunks)
+        coverage = {"total_chunks": chunking_result.total_chunks, "missing_chunks": missing_chunks}
         logger.info(
-            f"[{citation_key}] Chunk summarization completed: {len(chunk_summaries)}/{chunking_result.total_chunks} chunks summarized"
+            f"[{citation_key}] Chunk summarization completed: {summarized}/{chunking_result.total_chunks} "
+            f"chunks summarized, missing: {missing_chunks}"
         )
         
         if progress_callback:
             progress_callback(SummarizationProgressEvent(
                 citation_key=citation_key,
                 stage="chunk_summarization",
-                status="completed",
-                message=f"Summarized {len(chunk_summaries)} chunks",
-                metadata={"chunks_summarized": len(chunk_summaries), "total_chunks": chunking_result.total_chunks}
+                status="completed" if summarized else "failed",
+                message=f"Summarized {summarized}/{chunking_result.total_chunks} chunks",
+                metadata={**coverage, "chunks_summarized": summarized},
             ))
+
+        if not summarized:
+            raise ValueError(f"No chunk summaries generated for {citation_key}")
         
         # Stage 1.3: Combine chunk summaries and generate final summary
         if progress_callback:
@@ -625,7 +659,7 @@ class MultiStageSummarizer:
         combined_size = len(combined_summaries)
         
         logger.info(
-            f"[{citation_key}] Two-stage mode: Generating final summary from {len(chunk_summaries)} chunk summaries "
+            f"[{citation_key}] Two-stage mode: Generating final summary from {summarized} chunk summaries "
             f"({combined_size:,} chars total)..."
         )
         
@@ -643,17 +677,12 @@ class MultiStageSummarizer:
         # Build final prompt
         final_metadata = metadata.copy()
         final_metadata['two_stage'] = True
-        final_metadata['num_chunks'] = len(chunk_summaries)
+        final_metadata['num_chunks'] = summarized
         final_prompt = self.prompt_builder.build_draft_prompt(final_context, final_metadata)
         
         logger.info(
             f"[{citation_key}] Final summary prompt built: {len(final_prompt):,} chars "
             f"(combined_summaries: {combined_size:,} chars)"
-        )
-        
-        # Get generation options for final summary
-        final_gen_options = get_model_aware_generation_options(
-            self.llm_client, metadata, stage="draft", has_repetition_issue=False
         )
         
         # Generate final summary
@@ -664,7 +693,8 @@ class MultiStageSummarizer:
             citation_key=citation_key,
             stage="final_summarization",
             update_interval=5.0,
-            options=final_gen_options
+            options=self._draft_options(final_metadata, temperature, max_tokens),
+            reset_context=True,
         )
         
         two_stage_time = time.time() - two_stage_start
@@ -672,7 +702,7 @@ class MultiStageSummarizer:
         
         logger.info(
             f"[{citation_key}] Two-stage summarization completed in {two_stage_time:.2f}s: "
-            f"{final_words} words (from {chunking_result.total_chunks} chunks)"
+            f"{final_words} words (from {summarized}/{chunking_result.total_chunks} chunks)"
         )
         
         if progress_callback:
@@ -684,7 +714,8 @@ class MultiStageSummarizer:
                 metadata={
                     "words": final_words,
                     "time": two_stage_time,
-                    "chunks_used": chunking_result.total_chunks
+                    **coverage,
+                    "chunks_used": summarized,
                 }
             ))
         
@@ -734,13 +765,35 @@ class MultiStageSummarizer:
         
         refine_start_time = time.time()
         
-        # Build refinement prompt (use simple prompt for fallback)
-        logger.debug(f"[{citation_key}] Building refinement prompt (simple={use_simple_prompt})...")
-        if use_simple_prompt:
-            prompt = self.prompt_builder.build_simple_refinement_prompt(draft, issues, context)
-        else:
-            metadata = {'citation_key': citation_key, 'refinement_guidance': refinement_guidance}
-            prompt = self.prompt_builder.build_refinement_prompt(draft, issues, context, metadata)
+        # Measure the complete request in the same fresh context used to send it.
+        # Keep the original context and PDF intact for subsequent validation.
+        self.llm_client.context.clear()
+        metadata = {"citation_key": citation_key, "refinement_guidance": refinement_guidance}
+
+        def build_prompt(source: SummarizationContext, simple: bool) -> str:
+            if simple:
+                return self.prompt_builder.build_simple_refinement_prompt(draft, issues, source)
+            return self.prompt_builder.build_refinement_prompt(draft, issues, source, metadata)
+
+        prompt = build_prompt(context, use_simple_prompt)
+        fits, _, available = self._check_context_fits(prompt)
+        if not fits:
+            # Budget for the draft, feedback and instructions before selecting
+            # source excerpts. Even the simple prompt can contain 30,000 chars.
+            empty = replace(context, full_text="")
+            budget = available * 4 - len(build_prompt(empty, use_simple_prompt))
+            if budget <= 0 and not use_simple_prompt:
+                use_simple_prompt = True
+                budget = available * 4 - len(build_prompt(empty, True))
+            if budget <= 0:
+                # Even the instructions and draft cannot fit. Reuse the draft
+                # mode selection within this attempt instead of sending it.
+                return self.generate_draft(
+                    context, metadata, progress_callback=progress_callback, temperature=temperature
+                )
+            excerpts = self.chunker.prompt_excerpts(context.full_text, budget)
+            prompt = build_prompt(replace(context, full_text=excerpts), use_simple_prompt)
+            logger.info(f"[{citation_key}] Refining with {len(excerpts):,} chars of source excerpts")
         prompt_size = len(prompt)
         logger.info(f"[{citation_key}] Refinement prompt built: {prompt_size:,} chars (full_text={len(context.full_text):,} chars)")
         
@@ -793,7 +846,7 @@ class MultiStageSummarizer:
                 citation_key=citation_key,
                 stage="refinement",
                 update_interval=5.0,
-                options=gen_options
+                options=gen_options,
             )
             refine_time = time.time() - refine_start_time
             
@@ -929,18 +982,16 @@ class MultiStageSummarizer:
                 f"[{citation_key}] Validation found {len(validation_result.warnings)} warnings"
             )
         
-        # Check for hard failures
-        if validation_result.has_hard_failure():
+        # Report every validation decision, including a rejected draft that
+        # will be regenerated for severe repetition.
+        hard_failure = validation_result.has_hard_failure()
+        should_accept = not hard_failure and (validation_result.is_valid or validation_result.score >= 0.5)
+        if hard_failure:
             logger.error(
                 f"[{citation_key}] Hard failure detected (validation time: {validation_time:.2f}s): "
                 f"{validation_result.errors[0] if validation_result.errors else 'Unknown error'}"
             )
-            return False, validation_result
-        
-        # Accept if valid or if score is acceptable (>= 0.5)
-        should_accept = validation_result.is_valid or validation_result.score >= 0.5
-        
-        if should_accept:
+        elif should_accept:
             logger.info(
                 f"[{citation_key}] Summary accepted (score: {validation_result.score:.2f}, "
                 f"validation time: {validation_time:.2f}s, quotes: {validation_result.quote_count})"
@@ -1060,40 +1111,6 @@ class MultiStageSummarizer:
         current_summary = draft
         refinement_attempts = 0
         
-        # Progressive fallback strategies based on validation failures
-        fallback_strategy = self._determine_fallback_strategy(validation_result, attempt_number)
-
-        if fallback_strategy:
-            logger.info(
-                f"[{citation_key}] Applying fallback strategy: {fallback_strategy['name']} "
-                f"(attempt {attempt_number + 1}/{max_attempts})"
-            )
-
-            current_summary = self._apply_fallback_strategy(
-                fallback_strategy,
-                current_summary,
-                context,
-                pdf_text,
-                paper_title,
-                citation_key,
-                progress_callback,
-                validation_result
-            )
-
-            # Re-validate after fallback
-            should_accept, validation_result = self.validate_and_accept(
-                current_summary, context, pdf_text, paper_title, citation_key,
-                progress_callback=progress_callback
-            )
-
-            if should_accept:
-                overall_time = time.time() - overall_start_time
-                logger.info(
-                    f"[{citation_key}] Summarization completed in {overall_time:.2f}s "
-                    f"(accepted after {fallback_strategy['name']}, {total_attempts} attempt(s))"
-                )
-                return current_summary, validation_result, total_attempts
-
         logger.info(
             f"[{citation_key}] Draft not accepted (score: {validation_result.score:.2f}), "
             f"starting refinement (max {self.max_refinement_attempts} attempts)..."
@@ -1107,42 +1124,28 @@ class MultiStageSummarizer:
                 f"[{citation_key}] Refinement attempt {refinement_attempts}/{self.max_refinement_attempts}"
             )
             
-            # Get issues for refinement
+            # Both regeneration and refinement consume one attempt. Select the
+            # strategy from the most recent validation, starting at attempt 1.
+            strategy = self._determine_fallback_strategy(validation_result, refinement_attempts)
             issues = validation_result.errors + validation_result.warnings
-            
-            # Check if repetition is the main issue
-            has_repetition_issue = any(
-                "repetition" in issue.lower() 
-                for issue in issues
-            )
-            
-            # For repetition issues, add explicit instructions
-            if has_repetition_issue:
-                repetition_instructions = (
-                    "CRITICAL: The current summary has severe repetition issues. "
-                    "You MUST eliminate all repeated sentences, phrases, and paragraphs. "
-                    "Each idea should be expressed only once. "
-                    "If you find yourself repeating content, remove the duplicates entirely. "
-                    "Focus on variety and uniqueness in your wording."
-                )
-                # Prepend repetition instructions to issues
-                issues = [repetition_instructions] + issues
-            
-            # Use simple prompt for later attempts (fallback strategy)
-            use_simple = refinement_attempts > 1
-            
-            # Refine summary
+            has_repetition_issue = any("repetition" in issue.lower() for issue in issues)
+
             try:
-                refined = self.refine_summary(
-                    current_summary, 
-                    issues, 
-                    context, 
-                    citation_key,
-                    progress_callback=progress_callback,
-                    attempt_number=refinement_attempts,
-                    max_attempts=self.max_refinement_attempts,
-                    use_simple_prompt=use_simple
-                )
+                if strategy:
+                    refined = self._apply_fallback_strategy(
+                        strategy, current_summary, context, pdf_text, paper_title,
+                        citation_key, progress_callback, validation_result,
+                        attempt_number=refinement_attempts,
+                        metadata=metadata,
+                    )
+                else:
+                    refined = self.refine_summary(
+                        current_summary, issues, context, citation_key,
+                        progress_callback=progress_callback,
+                        attempt_number=refinement_attempts,
+                        max_attempts=self.max_refinement_attempts,
+                        use_simple_prompt=refinement_attempts > 1,
+                    )
             except Exception as e:
                 logger.warning(f"[{citation_key}] Refinement attempt {refinement_attempts} failed: {e}")
                 if refinement_attempts < self.max_refinement_attempts:
@@ -1150,14 +1153,7 @@ class MultiStageSummarizer:
                 else:
                     break  # Give up
             
-            # Apply post-generation deduplication before validation
-            # Use more aggressive settings if repetition was an issue
-            from infrastructure.llm.validation.repetition import deduplicate_sections
-            has_repetition_issue = any(
-                "repetition" in issue.lower() 
-                for issue in issues
-            )
-            
+            # Deduplicate the new output before validating it.
             if has_repetition_issue:
                 # More aggressive deduplication for repetition issues
                 refined = deduplicate_sections(
@@ -1193,14 +1189,14 @@ class MultiStageSummarizer:
                 )
                 return refined, validation_result, total_attempts
             
+            current_summary = refined
+
             # Check for hard failure - don't continue refining
             if validation_result.has_hard_failure():
                 logger.warning(f"[{citation_key}] Hard failure detected, stopping refinement")
                 break
             
-            current_summary = refined
-        
-        # Return best attempt even if not perfect
+        # Return the last validated attempt even if not perfect
         # Apply formatting fixes before returning
         current_summary = self._fix_markdown_formatting(current_summary)
         
@@ -1222,10 +1218,9 @@ class MultiStageSummarizer:
         or None if no suitable strategy available.
         """
         errors = " ".join(validation_result.errors).lower()
-        warnings = " ".join(validation_result.warnings).lower()
 
         # Strategy 1: Severe repetition (highest priority)
-        if any("severe repetition" in error for error in validation_result.errors):
+        if "severe repetition" in errors:
             return {
                 "name": "severe_repetition_regeneration",
                 "type": "regeneration",
@@ -1275,7 +1270,7 @@ class MultiStageSummarizer:
             }
 
         # Strategy 5: Length issues
-        if any("word count" in error.lower() or "length" in error.lower() for error in validation_result.errors):
+        if any(term in errors for term in ("too short", "word count", "length")):
             if validation_result.score < 0.3:  # Very low score
                 return {
                     "name": "length_regeneration",
@@ -1306,7 +1301,9 @@ class MultiStageSummarizer:
         paper_title: str,
         citation_key: str,
         progress_callback: Optional[Callable[["SummarizationProgressEvent"], None]],
-        validation_result: Optional["ValidationResult"] = None
+        validation_result: Optional["ValidationResult"] = None,
+        attempt_number: int = 1,
+        metadata: Optional[dict] = None,
     ) -> str:
         """Apply the specified fallback strategy to improve the summary."""
         strategy_type = strategy["type"]
@@ -1315,34 +1312,16 @@ class MultiStageSummarizer:
             # Generate new summary with different parameters
             logger.info(f"[{citation_key}] Regenerating summary with {strategy['name']}")
 
-            # Apply aggressive deduplication if requested
-            if strategy.get("aggressive_deduplication", False):
-                from infrastructure.llm.validation.repetition import deduplicate_sections
-                current_summary = deduplicate_sections(
-                    current_summary,
-                    max_repetitions=1,
-                    mode="aggressive",
-                    similarity_threshold=0.75,
-                    min_content_preservation=0.5
-                )
-
-            # Generate new draft with strategy parameters
-            metadata = {
-                "citation_key": citation_key,
-                "title": paper_title,
-                "temperature": strategy.get("temperature", 0.4),
-                "max_tokens": strategy.get("max_tokens", 3000)
-            }
-
-            new_summary = self._generate_draft_single_stage(
+            # The previous prompt and answer must not reduce the budget used
+            # to decide whether this paper fits in a single request.
+            self.llm_client.context.clear()
+            return self.generate_draft(
                 context,
-                metadata,
+                {**(metadata or {}), "citation_key": citation_key, "title": paper_title},
                 progress_callback=progress_callback,
                 temperature=strategy.get("temperature", 0.4),
-                max_tokens=strategy.get("max_tokens", 3000)
+                max_tokens=strategy.get("max_tokens", 3000),
             )
-
-            return new_summary
 
         elif strategy_type == "refinement":
             # Refine existing summary with specific guidance
@@ -1350,10 +1329,7 @@ class MultiStageSummarizer:
 
             # Build refinement prompt with strategy-specific guidance
             refinement_guidance = self._build_strategy_guidance(strategy)
-            issues = validation_result.errors + validation_result.warnings
-
-            # Create issues list from validation result
-            issues = validation_result.errors + validation_result.warnings
+            issues = validation_result.errors + validation_result.warnings if validation_result else []
 
             refined = self.refine_summary(
                 current_summary,
@@ -1361,8 +1337,9 @@ class MultiStageSummarizer:
                 context,
                 citation_key,
                 progress_callback=progress_callback,
-                attempt_number=1,
-                max_attempts=1,
+                attempt_number=attempt_number,
+                max_attempts=self.max_refinement_attempts,
+                use_simple_prompt=attempt_number > 1 or strategy.get("simplified_prompt", False),
                 temperature=strategy.get("temperature", 0.3),
                 refinement_guidance=refinement_guidance
             )

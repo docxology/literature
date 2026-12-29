@@ -52,6 +52,16 @@ The summarization system uses a multi-stage approach:
 4. **Quality Validation** - Validate summary quality
 5. **Refinement** - Refine summary if needed (with retries)
 
+When a revision or classification prompt exceeds the context budget, the
+engine uses excerpts from across the paper. It still validates each revised
+summary against the complete extracted text. A rejected summary remains
+available in `result.summary_text` for review.
+
+`result.attempts` counts failed outer tries, the draft and each refinement
+or regeneration. A two-stage draft counts once, including its chunk requests
+and final synthesis. The engine records that count, the validation outcome
+and any classification in `data/summarization_quality_metrics.json`.
+
 ## Configuration
 
 ### Environment Variables
@@ -108,6 +118,11 @@ result = engine.summarize_paper(
 - `draft_generation` - Draft generation
 - `validation` - Quality validation
 - `refinement` - Summary refinement
+- `chunk_summarization` - Check `missing_chunks` in the completion or failure
+  metadata for one-based source chunk numbers. If all chunks fail, there is
+  no synthesis.
+- `final_summarization` - The final summary event reports `chunks_used`,
+  `total_chunks` and `missing_chunks` in its metadata.
 
 ## Quality Validation
 
@@ -173,7 +188,7 @@ Summaries are saved to `data/summaries/{citation_key}_summary.md` with:
 
 **Automatic Handling**:
 - System detects severe repetition and applies aggressive deduplication
-- Lower temperature (0.2) used during refinement for repetition issues
+- Severe repetition triggers regeneration at a lower temperature
 - More aggressive similarity thresholds (0.75) for deduplication
 
 **Manual Solutions**:

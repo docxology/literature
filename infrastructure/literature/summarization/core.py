@@ -15,7 +15,11 @@ from infrastructure.core.exceptions import LLMConnectionError, FileOperationErro
 from infrastructure.literature.sources import SearchResult
 from infrastructure.validation.pdf_validator import extract_text_from_pdf, PDFValidationError
 
-from infrastructure.literature.summarization.models import SummarizationResult, SummarizationProgressEvent
+from infrastructure.literature.summarization.models import (
+    PaperClassification,
+    SummarizationProgressEvent,
+    SummarizationResult,
+)
 from infrastructure.literature.summarization.context_extractor import ContextExtractor
 from infrastructure.literature.summarization.prompt_builder import SummarizationPromptBuilder
 from infrastructure.literature.summarization.multi_stage_summarizer import MultiStageSummarizer
@@ -149,7 +153,9 @@ class SummarizationEngine:
             - success: Whether validation passed (score >= 0.5)
             - quality_score: Validation score (0.0 to 1.0)
             - validation_errors: List of validation issues (if any)
-            - Metadata: input/output sizes, generation time, attempts
+            - Attempts include failed outer tries, the draft and each refinement.
+              Individual chunks and their synthesis count as one summary attempt.
+            - Metadata: input/output sizes and generation time
             
         Note:
             Summaries are always saved with validation metadata, allowing review
@@ -157,9 +163,6 @@ class SummarizationEngine:
         """
         citation_key = pdf_path.stem
         start_time = time.time()
-        
-        # Initialize variables used in error paths
-        classification = None
         
         # CRITICAL: Clear context before processing each paper to prevent cross-paper contamination
         logger.info(
@@ -403,14 +406,14 @@ class SummarizationEngine:
         base_backoff = 2.0  # Base backoff time in seconds
         
         for attempt in range(max_retries + 1):
-            attempts = attempt + 1
+            attempts += 1
             
             # Check LLM connection before each attempt
             if attempt > 0:
                 # Exponential backoff: 2^attempt seconds (2s, 4s, 8s, etc.)
                 backoff_time = base_backoff ** attempt
                 logger.info(
-                    f"[{citation_key}] Retry attempt {attempts}/{max_retries + 1} "
+                    f"[{citation_key}] Retry attempt {attempt + 1}/{max_retries + 1} "
                     f"(waiting {backoff_time:.1f}s with exponential backoff)..."
                 )
                 time.sleep(backoff_time)
@@ -433,6 +436,7 @@ class SummarizationEngine:
                             error=f"LLM connection unavailable after {attempts} attempts"
                         )
                 logger.debug(f"[{citation_key}] LLM connection verified before retry")
+                self.llm_client.context.clear()
             
             try:
                 summary, validation_result, total_attempts = self.multi_stage_summarizer.summarize_with_refinement(
@@ -443,6 +447,8 @@ class SummarizationEngine:
                     progress_callback=progress_callback
                 )
                 
+                # The inner count includes this draft, but no earlier failed tries.
+                total_attempts += attempts - 1
                 # Validate summary is non-empty before proceeding
                 if not summary or not summary.strip():
                     raise ValueError(f"Empty summary received for {citation_key}")
@@ -459,7 +465,7 @@ class SummarizationEngine:
             except LLMConnectionError as e:
                 logger.warning(
                     f"[{citation_key}] LLM connection error on attempt {attempts}: {e}\n"
-                    f"Context: prompt_size={len(prompt) if 'prompt' in locals() else 'unknown'}, "
+                    f"Context: paper_chars={input_chars:,}, "
                     f"elapsed={time.time() - generation_start_time:.2f}s"
                 )
                 if attempt < max_retries:
@@ -492,7 +498,7 @@ class SummarizationEngine:
                     # First attempt failed with context error - retry with two-stage mode
                     logger.info(
                         f"[{citation_key}] Context limit exceeded. Retrying with two-stage mode "
-                        f"(attempt {attempts + 1}/{max_retries + 1})..."
+                        f"(attempt {attempts + 1})..."
                     )
                     # Force two-stage mode by modifying context temporarily
                     # The multi_stage_summarizer should handle this automatically, but we'll
@@ -500,6 +506,7 @@ class SummarizationEngine:
                     try:
                         self.llm_client.context.clear()
                         # Retry - the generate_draft method should detect size and use two-stage
+                        attempts += 1
                         summary, validation_result, total_attempts = self.multi_stage_summarizer.summarize_with_refinement(
                             context=context,
                             pdf_text=pdf_text,
@@ -508,6 +515,7 @@ class SummarizationEngine:
                             progress_callback=progress_callback
                         )
                         
+                        total_attempts += attempts - 1
                         if summary and summary.strip():
                             generation_time = time.time() - generation_start_time
                             summary_words = len(summary.split())
@@ -606,51 +614,11 @@ class SummarizationEngine:
         generation_time = time.time() - start_time
         output_words = len(summary.split())
         
-        # Check if summary should be accepted
-        if validation_result.has_hard_failure():
-            logger.warning(
-                f"[{citation_key}] Summary rejected due to hard failure: {validation_result.errors[:3]}"
-            )
-            # Record quality metrics
-        from infrastructure.literature.summarization.quality_tracker import QualityTracker, QualityMetrics
-        tracker = QualityTracker()
-        metrics = QualityMetrics(
-            citation_key=citation_key,
-            timestamp=time.time(),
-            success=False,
-            quality_score=validation_result.score,
-            validation_errors=validation_result.errors,
-            validation_warnings=validation_result.warnings,
-            input_chars=input_chars,
-            input_words=input_words,
-            output_words=output_words,
-            generation_time=generation_time,
-            attempts=total_attempts,
-            paper_classification=getattr(classification, 'category', None) if classification else None
-        )
-        tracker.record_operation(metrics)
+        hard_failure = validation_result.has_hard_failure()
+        success = not hard_failure and (validation_result.is_valid or validation_result.score >= 0.5)
 
-        # Always include summary_text even when validation fails (for saving)
-        return SummarizationResult(
-                citation_key=citation_key,
-                success=False,
-                summary_text=summary,  # Always include summary for saving
-                input_chars=input_chars,
-                input_words=input_words,
-                output_words=output_words,
-                generation_time=generation_time,
-                attempts=total_attempts,
-                quality_score=validation_result.score,
-                validation_errors=validation_result.errors,
-                error=f"Hard failure: {', '.join(validation_result.errors[:3])}"
-            )
-        
-        # Accept if validation passed or score is acceptable
-        success = validation_result.is_valid or validation_result.score >= 0.5
-
-        # Record quality metrics
+        # Record once, after classification or immediately on a hard failure.
         from infrastructure.literature.summarization.quality_tracker import QualityTracker, QualityMetrics
-        tracker = QualityTracker()
         metrics = QualityMetrics(
             citation_key=citation_key,
             timestamp=time.time(),
@@ -663,9 +631,27 @@ class SummarizationEngine:
             output_words=output_words,
             generation_time=generation_time,
             attempts=total_attempts,
-            paper_classification=getattr(classification, 'category', None) if classification else None
         )
-        tracker.record_operation(metrics)
+
+        if hard_failure:
+            QualityTracker().record_operation(metrics, persist=True)
+            logger.warning(
+                f"[{citation_key}] Summary rejected due to hard failure: {validation_result.errors[:3]}"
+            )
+            # Preserve the rejected draft for review, without running the later passes.
+            return SummarizationResult(
+                citation_key=citation_key,
+                success=False,
+                summary_text=summary,
+                input_chars=input_chars,
+                input_words=input_words,
+                output_words=output_words,
+                generation_time=generation_time,
+                attempts=total_attempts,
+                quality_score=validation_result.score,
+                validation_errors=validation_result.errors,
+                error=f"Hard failure: {', '.join(validation_result.errors[:3])}"
+            )
 
         if success:
             logger.info(
@@ -725,6 +711,9 @@ class SummarizationEngine:
                 logger.warning(f"[{citation_key}] Pass 4 (classification) returned None")
         except Exception as e:
             logger.warning(f"[{citation_key}] Pass 4 (classification) failed: {e}")
+
+        metrics.paper_classification = classification.category if classification else None
+        QualityTracker().record_operation(metrics, persist=True)
         
         # Always include summary_text even when validation fails (for saving)
         return SummarizationResult(
@@ -740,7 +729,10 @@ class SummarizationEngine:
             generation_time=generation_time,
             attempts=total_attempts,
             quality_score=validation_result.score,
-            validation_errors=validation_result.errors if not success else []
+            validation_errors=validation_result.errors if not success else [],
+            error=None if success else (
+                f"Validation failed after {total_attempts} attempts: {', '.join(validation_result.errors[:3])}"
+            ),
         )
     
     def _get_model_aware_limit(self) -> int:
@@ -1939,6 +1931,7 @@ class SummarizationEngine:
             result_parts.append("")  # Empty line between sections
         
         final_result = '\n'.join(result_parts).strip()
+        words = len(final_result.split())
 
         # Validate and clean the combined result
         from infrastructure.literature.summarization.methods_tools_validator import MethodsToolsValidator
@@ -1987,7 +1980,7 @@ class SummarizationEngine:
         """Classify paper by research type (Core/Theory/Math, Translation/Tool, or Applied).
         
         Uses LLM with structured JSON output to classify the paper based on its
-        primary contribution and focus. Considers the entire paper content.
+        primary contribution and focus. Uses excerpts when the paper cannot fit.
         
         Args:
             pdf_text: Full PDF text content.
@@ -1998,7 +1991,6 @@ class SummarizationEngine:
         Returns:
             PaperClassification object if successful, None on failure.
         """
-        from infrastructure.literature.summarization.models import PaperClassification
         from infrastructure.llm.templates.research import PaperClassificationTemplate
         from infrastructure.llm.core.config import GenerationOptions
         
@@ -2022,12 +2014,11 @@ class SummarizationEngine:
         
         # Build classification prompt
         template = PaperClassificationTemplate()
-        prompt = template.render(
-            title=result.title,
-            authors=', '.join(result.authors) if result.authors else 'Unknown',
-            year=str(result.year) if result.year else 'Unknown',
-            full_text=pdf_text
-        )
+        fields = {
+            "title": result.title,
+            "authors": ", ".join(result.authors) if result.authors else "Unknown",
+            "year": str(result.year) if result.year else "Unknown",
+        }
         
         # Define JSON schema for structured output
         schema = {
@@ -2066,6 +2057,11 @@ class SummarizationEngine:
         
         try:
             classification_start = time.time()
+            # Leave the context reserve for the JSON instructions and response.
+            available = self.llm_client.context.estimate_available_tokens() * 4
+            budget = available - len(template.render(**fields, full_text=""))
+            source = self.multi_stage_summarizer.chunker.prompt_excerpts(pdf_text, budget)
+            prompt = template.render(**fields, full_text=source)
             classification_data = self.llm_client.query_structured(
                 prompt=prompt,
                 schema=schema,

@@ -329,6 +329,14 @@ Examples:
         print("\nError: Can only specify one operation at a time")
         return 1
     
+    if args.meta_analysis and (args.keywords is not None or args.retry_failed):
+        print(
+            "Error: --meta-analysis analyzes the existing library. "
+            "It cannot be combined with --keywords or --retry-failed.",
+            file=sys.stderr,
+        )
+        return 1
+
     # Parse keywords if provided
     keywords = None
     if args.keywords:

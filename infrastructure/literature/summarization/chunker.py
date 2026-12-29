@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from math import ceil
 from typing import Dict, List, Optional, Tuple
 
 
@@ -392,147 +393,81 @@ class PDFChunker:
             List of TextChunk objects.
         """
         chunks: List[TextChunk] = []
-        chunk_index = 0
-        
-        # Prioritized sections (abstract, intro, conclusion)
-        prioritized_sections = ['abstract', 'introduction', 'conclusion']
-        
-        # Sort sections by position
-        sorted_sections = sorted(sections.items(), key=lambda x: x[1][0])
-        
-        # First chunk: prioritize abstract, intro, conclusion
-        first_chunk_parts = []
-        first_chunk_start = 0
-        first_chunk_size = 0
-        
-        for section_name in prioritized_sections:
-            if section_name in sections:
-                start, end = sections[section_name]
-                section_text = text[start:end]
-                if first_chunk_size + len(section_text) <= self.target_chunk_size:
-                    first_chunk_parts.append((start, end, section_name))
-                    first_chunk_size += len(section_text)
-        
-        # Build first chunk
-        if first_chunk_parts:
-            chunk_text_parts = []
-            last_end = 0
-            for start, end, section_name in first_chunk_parts:
-                if start > last_end:
-                    # Add gap marker
-                    gap_size = start - last_end
-                    if gap_size > 50:
-                        chunk_text_parts.append(f"\n[... {gap_size} characters omitted ...]\n")
-                chunk_text_parts.append(text[start:end])
-                last_end = max(last_end, end)
-            
-            first_chunk_text = ''.join(chunk_text_parts)
+        size = max(1, self.target_chunk_size)
+        overlap = self.chunk_overlap if 0 < self.chunk_overlap < size else 0
+        min_size = min(self.min_chunk_size, size // 2)
+
+        # The priority chunk can join distant excerpts. Its outer bounds do
+        # not describe its coverage, so retain the actual source intervals.
+        priority = sorted(
+            (*sections[name], name)
+            for name in ("abstract", "introduction", "conclusion")
+            if name in sections
+        )
+        first_text = ""
+        covered = []
+        gaps = []
+        cursor = 0
+        for start, end, name in priority:
+            start = max(cursor, start)
+            if start >= end:
+                continue
+
+            # Include short gaps (typically title and headings) when they fit.
+            if start - cursor <= self.min_chunk_size and len(first_text) + end - cursor <= size:
+                start = cursor
+            marker = ""
+            if first_text and start > cursor:
+                marker = f"\n[... {start - cursor} characters omitted ...]\n"
+            if len(first_text) + len(marker) + end - start > size:
+                continue
+
+            if cursor < start:
+                gaps.append((cursor, start))
+            covered.append((start, end, name))
+            first_text += marker + text[start:end]
+            cursor = end
+
+        if covered:
             chunks.append(TextChunk(
-                text=first_chunk_text,
-                start_pos=first_chunk_parts[0][0] if first_chunk_parts else 0,
-                end_pos=first_chunk_parts[-1][1] if first_chunk_parts else len(first_chunk_text),
-                section_name=first_chunk_parts[0][2] if first_chunk_parts else None,
-                chunk_index=chunk_index,
-                is_prioritized=True
+                text=first_text,
+                start_pos=covered[0][0],
+                end_pos=covered[-1][1],
+                section_name=covered[0][2],
+                chunk_index=0,
+                is_prioritized=True,
             ))
-            chunk_index += 1
-        
-        # Safety: If no chunks created yet but sections exist, create at least one chunk
-        if not chunks and sections:
-            # Create chunk from first section found (sorted_sections already defined above)
-            first_section_name, (first_start, first_end) = sorted_sections[0]
-            section_text = text[first_start:first_end]
-            if len(section_text.strip()) >= self.min_chunk_size:
+        if cursor < len(text):
+            gaps.append((cursor, len(text)))
+
+        # If no excerpt fit, the sole gap is the entire paper. Keep even
+        # short spans and tails, and apply overlap only within each gap.
+        for start, end in gaps:
+            while start < end:
+                stop = min(start + size, end)
+                if stop < end:
+                    # Leave enough material for a final chunk where possible.
+                    stop = min(stop, end - min_size + overlap)
+                    search_start = max(start + overlap, start + min_size, stop - 200)
+                    boundary = max(
+                        text.rfind(".", search_start, stop),
+                        text.rfind("\n", search_start, stop),
+                    )
+                    if boundary >= 0:
+                        stop = boundary + 1
+
                 chunks.append(TextChunk(
-                    text=section_text,
-                    start_pos=first_start,
-                    end_pos=first_end,
-                    section_name=first_section_name,
-                    chunk_index=0,
-                    is_prioritized=first_section_name in prioritized_sections
+                    text=text[start:stop],
+                    start_pos=start,
+                    end_pos=stop,
+                    chunk_index=len(chunks),
                 ))
-                chunk_index = 1
-            else:
-                # Section too small, fall back to simple chunking
-                chunks = self._chunk_simple(text)
-                return chunks
-        
-        # Remaining chunks: process rest of text
-        if sorted_sections:
-            last_processed = sorted_sections[-1][1][1]  # End of last section
-        else:
-            last_processed = 0
-        
-        # Determine starting position for remaining chunks
-        if first_chunk_parts:
-            # Start after the last prioritized section
-            current_pos = max(last_processed, first_chunk_parts[-1][1])
-        elif chunks:
-            # We created a chunk from sections, start after it
-            current_pos = chunks[-1].end_pos
-        elif sorted_sections:
-            # No prioritized sections found, but we have other sections - start from first section
-            current_pos = sorted_sections[0][1][1]  # End of first section
-        else:
-            # No sections found at all - fall back to simple chunking from start
-            current_pos = 0
-        
-        while current_pos < len(text):
-            chunk_end = min(current_pos + self.target_chunk_size, len(text))
-            
-            # Try to end at a sentence boundary
-            if chunk_end < len(text):
-                # Look for sentence ending within last 200 chars
-                sentence_end = max(
-                    chunk_end - 200,
-                    text.rfind('.', current_pos, chunk_end),
-                    text.rfind('\n', current_pos, chunk_end)
-                )
-                if sentence_end > current_pos:
-                    chunk_end = sentence_end + 1
-            
-            chunk_text = text[current_pos:chunk_end]
-            
-            # Add overlap from previous chunk
-            if chunks and self.chunk_overlap > 0:
-                overlap_start = max(0, current_pos - self.chunk_overlap)
-                overlap_text = text[overlap_start:current_pos]
-                chunk_text = overlap_text + chunk_text
-            
-            if len(chunk_text.strip()) >= self.min_chunk_size:
-                chunks.append(TextChunk(
-                    text=chunk_text,
-                    start_pos=current_pos - self.chunk_overlap if chunks and self.chunk_overlap > 0 else current_pos,
-                    end_pos=chunk_end,
-                    chunk_index=chunk_index,
-                    is_prioritized=False
-                ))
-                chunk_index += 1
-            
-            # Move to next chunk position (with overlap)
-            next_pos = chunk_end - self.chunk_overlap if self.chunk_overlap > 0 else chunk_end
-            
-            # Avoid infinite loop: ensure we always advance by at least 1
-            if next_pos <= current_pos:
-                next_pos = current_pos + 1
-            
-            # Also ensure we don't go backwards beyond previous chunk
-            if chunks and next_pos <= chunks[-1].start_pos:
-                next_pos = chunk_end
-            
-            current_pos = next_pos
-            
-            # Final safety check: if we haven't advanced, force advancement
-            if current_pos >= len(text):
-                break
-        
-        # Final safety: ensure at least one chunk exists
-        if not chunks:
-            # Fall back to simple chunking
-            chunks = self._chunk_simple(text)
-        
+                if stop == end:
+                    break
+                start = stop - overlap
+
         return chunks
-    
+
     def _chunk_simple(self, text: str) -> List[TextChunk]:
         """Simple chunking without section awareness.
         
@@ -542,68 +477,27 @@ class PDFChunker:
         Returns:
             List of TextChunk objects.
         """
-        chunks: List[TextChunk] = []
-        chunk_index = 0
-        current_pos = 0
-        last_pos = -1  # Track last position to detect infinite loops
-        
-        while current_pos < len(text):
-            # Safety check: if we haven't advanced, force advancement
-            if current_pos <= last_pos:
-                current_pos = last_pos + 1
-                if current_pos >= len(text):
-                    break
-            
-            last_pos = current_pos
-            chunk_end = min(current_pos + self.target_chunk_size, len(text))
-            
-            # Try to end at sentence boundary
-            if chunk_end < len(text):
-                sentence_end = max(
-                    chunk_end - 200,
-                    text.rfind('.', current_pos, chunk_end),
-                    text.rfind('\n', current_pos, chunk_end)
-                )
-                if sentence_end > current_pos:
-                    chunk_end = sentence_end + 1
-            
-            chunk_text = text[current_pos:chunk_end]
-            
-            # Add overlap
-            if chunks and self.chunk_overlap > 0:
-                overlap_start = max(0, current_pos - self.chunk_overlap)
-                overlap_text = text[overlap_start:current_pos]
-                chunk_text = overlap_text + chunk_text
-            
-            if len(chunk_text.strip()) >= self.min_chunk_size:
-                chunks.append(TextChunk(
-                    text=chunk_text,
-                    start_pos=current_pos - self.chunk_overlap if chunks and self.chunk_overlap > 0 else current_pos,
-                    end_pos=chunk_end,
-                    chunk_index=chunk_index,
-                    is_prioritized=False
-                ))
-                chunk_index += 1
-            
-            # Move to next chunk position (with overlap)
-            next_pos = chunk_end - self.chunk_overlap if self.chunk_overlap > 0 else chunk_end
-            
-            # Ensure we always advance by at least 1 character
-            if next_pos <= current_pos:
-                next_pos = current_pos + 1
-            
-            # Also ensure we don't go backwards beyond previous chunk
-            if chunks and next_pos <= chunks[-1].start_pos:
-                next_pos = chunk_end
-            
-            # Final safety: ensure we advance
-            if next_pos <= current_pos:
-                next_pos = current_pos + 1
-            
-            current_pos = next_pos
-        
-        return chunks
-    
+        # Without priority excerpts the entire paper is one uncovered span.
+        return self._chunk_with_sections(text, {})
+
+    def prompt_excerpts(self, text: str, max_chars: int) -> str:
+        """Fit verbatim excerpts across the paper into a follow-up prompt."""
+        if max_chars <= 0:
+            raise ValueError("No room for paper text in the prompt")
+        if len(text) <= max_chars:
+            return text
+
+        # Sample roughly one window per chunk, including both ends. For very
+        # long papers, favor readable excerpts over many tiny fragments.
+        separator = "\n[... omitted ...]\n"
+        if max_chars < len(separator) + 2:
+            return text[:max_chars]
+        windows = max(3, ceil(len(text) / max(1, self.target_chunk_size)))
+        windows = min(windows, max(2, max_chars // max(self.min_chunk_size, len(separator) + 1)))
+        width = (max_chars - (windows - 1) * len(separator)) // windows
+        starts = (i * (len(text) - width) // (windows - 1) for i in range(windows))
+        return separator.join(text[start:start + width] for start in starts)
+
     def estimate_chunk_summary_size(self, num_chunks: int) -> int:
         """Estimate size of combined chunk summaries.
         
@@ -635,6 +529,8 @@ class PDFChunker:
         # First combine all summaries
         combined_parts = []
         for i, summary in enumerate(chunk_summaries):
+            if not summary:
+                continue  # Keep the source numbering when a chunk failed.
             combined_parts.append(f"=== Chunk {i + 1} Summary ===\n{summary}\n")
         combined_text = "\n".join(combined_parts)
         
