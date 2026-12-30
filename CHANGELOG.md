@@ -20,6 +20,21 @@ On the source commit `f0516ea282503e42d2987e4388a0b55a789ad90d`, the following c
 - `python scripts/replay_manuscript_fixture.py` passed in the copy.
 - `python -m pytest -q -m 'not requires_ollama and not requires_network' --timeout=120 --cov=infrastructure --cov-report=term-missing` ran in the copy. 1,762 tests passed, two skipped and 105 were deselected. Infrastructure coverage was 55.78%. Live Ollama and network integrations were outside this run.
 
+## [2026.12.29] (planned)
+
+### Changed
+
+- Use calendar versions for development and cite the archived software separately.
+- Resolve relative Markdown links from their containing page. Fix the two guide links in the Cursor project instructions and check for a misleading file with the same name at the root.
+
+### Verification
+
+In a private source copy with Python 3.12, the following checks passed.
+
+- `python scripts/check_docs_links.py` checked 144 public Markdown files.
+- `python scripts/replay_manuscript_fixture.py` reproduced the offline metadata fixture.
+- `python -m pytest -q -m 'not requires_ollama and not requires_network' --timeout=120 --cov=infrastructure --cov-report=term-missing` ran with 1763 passed, 2 skipped, 105 deselected and 55.78% infrastructure coverage.
+
 ## [1.0.0] - 2026-12-25
 
 ### Added

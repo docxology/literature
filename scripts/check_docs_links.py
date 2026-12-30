@@ -31,7 +31,8 @@ def main() -> int:
                 if target.startswith('/') or any(x in target for x in ('{{','${','<','*')): continue
                 if any(part in SKIP_PARTS for part in Path(target).parts): continue
                 t=unquote(target)
-                if (p.parent/t).resolve().exists() or (root/t).resolve().exists(): continue
+                if (p.parent / t).resolve().exists():
+                    continue
                 missing.append({'page':f,'line':line_no,'target':m.group(1)})
     if missing:
         print(f'{len(missing)} broken relative link(s):', file=sys.stderr)

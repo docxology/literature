@@ -212,7 +212,7 @@
 - Enhanced visualizations (embedding clusters, similarity networks, quality plots)
 - Automatic retry logic and Ollama health checks
 - Embedding caching to avoid regeneration
-- See [Meta-Analysis Guide](docs/guides/meta-analysis.md) for details
+- See [Meta-Analysis Guide](../docs/guides/meta-analysis.md) for details
 
 ### Output Management
 - Save all meta-analysis outputs to `data/output/` directory
@@ -276,7 +276,7 @@ The system provides advanced LLM operations for multi-paper literature analysis.
 - All multi-paper operations (2-6) use paper selection configuration
 - Create `literature/paper_selection.yaml` for filtering
 - Selection criteria: citation keys, year range, source filtering, PDF/summary availability, keyword matching, limit
-- See [LLM Operations Guide](docs/guides/llm-operations.md) for details
+- See [LLM Operations Guide](../docs/guides/llm-operations.md) for details
 
 ## HTML Parsers
 
