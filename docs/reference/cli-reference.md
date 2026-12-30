@@ -11,9 +11,13 @@ python3 -m infrastructure.literature.core.cli search "query" [options]
 ```
 
 **Options:**
-- `--limit N` - Limit results per source
-- `--sources SOURCES` - Comma-separated source list
+- `--limit N` - Limit results per source (defaults to `LITERATURE_DEFAULT_LIMIT` or 10)
+- `--sources SOURCES` - Comma-separated source list, overriding `LITERATURE_SOURCES`
 - `--download` - Download PDFs automatically
+
+Search reads the [environment settings](../guides/configuration.md), including
+`LITERATURE_LIBRARY_INDEX`, `LITERATURE_BIBTEX_FILE` and `LITERATURE_DOWNLOAD_DIR`.
+Use the same settings for subsequent library commands.
 
 **Examples:**
 ```bash
@@ -123,7 +127,7 @@ python3 scripts/literature_search.py [options]
 - `--download-only` - Download PDFs only
 - `--extract-text` - Extract text from PDFs
 - `--summarize` - Generate summaries
-- `--meta-analysis` - Run meta-analysis
+- `--meta-analysis` - Analyze existing library data. This mode rejects `--keywords` and `--retry-failed`.
 - `--cleanup` - Clean up library
 - `--llm-operation OPERATION` - Multi-paper LLM operations
 
@@ -149,7 +153,6 @@ By default, papers with previously failed downloads are **automatically skipped*
 This flag works with:
 - `--search` - Search and download workflow
 - `--download-only` - Download existing bibliography entries
-- `--meta-analysis` - Meta-analysis workflow
 
 **Examples:**
 ```bash
@@ -160,10 +163,10 @@ python3 scripts/literature_search.py --search --keywords "machine learning"
 python3 scripts/literature_search.py --summarize
 
 # Meta-analysis (standard, no embeddings)
-python3 scripts/literature_search.py --meta-analysis --keywords "optimization"
+python3 scripts/literature_search.py --meta-analysis
 
 # Meta-analysis with embeddings (requires Ollama)
-python3 scripts/literature_search.py --meta-analysis --with-embeddings --keywords "optimization"
+python3 scripts/literature_search.py --meta-analysis --with-embeddings
 ```
 
 ## See Also

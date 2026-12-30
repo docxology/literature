@@ -197,8 +197,8 @@ class QualityTracker:
         # Load existing metrics
         self._load_metrics()
 
-    def record_operation(self, metrics: QualityMetrics):
-        """Record a summarization operation's quality metrics."""
+    def record_operation(self, metrics: QualityMetrics, *, persist: bool = False):
+        """Record metrics, flushing immediately for a single-use tracker."""
         self.operation_history.append(metrics)
         self.current_metrics.update_with_operation(metrics)
 
@@ -206,8 +206,7 @@ class QualityTracker:
         if len(self.operation_history) > 1000:
             self.operation_history = self.operation_history[-1000:]
 
-        # Save to disk periodically (every 10 operations)
-        if len(self.operation_history) % 10 == 0:
+        if persist or len(self.operation_history) % 10 == 0:
             self._save_metrics()
 
         logger.info(

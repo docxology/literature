@@ -3,15 +3,13 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Optional, TYPE_CHECKING
+from typing import Optional
 
 from infrastructure.core.exceptions import FileOperationError
 from infrastructure.core.logging_utils import get_logger
 from infrastructure.literature.core.config import LiteratureConfig
+from infrastructure.literature.library.index import LibraryIndex
 from infrastructure.literature.sources import SearchResult
-
-if TYPE_CHECKING:
-    from infrastructure.literature.library_index import LibraryIndex
 
 logger = get_logger(__name__)
 
@@ -85,30 +83,7 @@ class ReferenceManager:
         Returns:
             Citation key string.
         """
-        # Get first author's last name
-        if result.authors:
-            first_author = result.authors[0]
-            parts = first_author.replace(",", " ").split()
-            author = parts[-1].lower() if parts else "anonymous"
-        else:
-            author = "anonymous"
-        
-        # Sanitize
-        author = "".join(c for c in author if c.isalnum())
-        
-        year = str(result.year) if result.year else "nodate"
-        
-        # First significant word from title
-        title_words = result.title.lower().split()
-        skip_words = {"a", "an", "the", "on", "in", "of", "for", "to", "and", "with"}
-        title_word = "paper"
-        for word in title_words:
-            clean_word = "".join(c for c in word if c.isalnum())
-            if clean_word and clean_word not in skip_words:
-                title_word = clean_word
-                break
-        
-        return f"{author}{year}{title_word}"
+        return LibraryIndex.citation_key_base(result.title, result.authors, result.year)
 
     def _escape_bibtex_value(self, value: str) -> str:
         """Escape characters that would unbalance a braced BibTeX field."""

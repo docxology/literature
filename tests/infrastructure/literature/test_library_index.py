@@ -6,7 +6,10 @@ from pathlib import Path
 from datetime import datetime
 from stat import S_IMODE
 
-from infrastructure.literature.library import LibraryIndex, LibraryEntry
+from infrastructure.literature.library import (
+    LibraryEntry, LibraryIndex, ReferenceManager, get_library_statistics,
+)
+from infrastructure.literature.sources import SearchResult
 from infrastructure.literature.core import LiteratureConfig
 
 
@@ -132,6 +135,48 @@ class TestLibraryIndex:
             year=2024
         )
         assert key == "smith2024machine"
+
+    @pytest.mark.parametrize("author, surname", [
+        ("Smith, John", "smith"),
+        ("Smith, J.", "smith"),
+        ("John Smith", "smith"),
+        ("de la Cruz, Ana", "delacruz"),
+        ("O'Brien, James", "obrien"),
+    ])
+    def test_family_name_in_index_and_standalone_bibtex(self, mock_config, author, surname):
+        paper = SearchResult("Quantum optics", [author], 2024, "", "")
+        expected = f"{surname}2024quantum"
+        index = LibraryIndex(mock_config)
+        assert index.generate_citation_key(paper.title, paper.authors, paper.year) == expected
+        assert ReferenceManager(mock_config).add_reference(paper) == expected
+        assert f"{{{expected}," in Path(mock_config.bibtex_file).read_text(encoding="utf-8")
+
+    def test_comma_name_reuses_stored_key(self, mock_config):
+        legacy = LibraryEntry("john2024quantum", "Quantum optics", ["Smith, John"], 2024)
+        Path(mock_config.library_index_file).write_text(
+            json.dumps({"entries": {legacy.citation_key: legacy.to_dict()}}), encoding="utf-8"
+        )
+        reopened = LibraryIndex(mock_config)
+        assert reopened.generate_citation_key(
+            legacy.title, legacy.authors, legacy.year
+        ) == legacy.citation_key
+        assert reopened.generate_citation_key(legacy.title, ["Doe, Jane"], 2024) == "doe2024quantum"
+        assert reopened.add_entry("Quantum fields", legacy.authors, 2024) == "smith2024quantum"
+        assert reopened.add_entry("Quantum states", legacy.authors, 2024) == "smith2024quantum2"
+
+    def test_menu_statistics_load_configured_index(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("LITERATURE_LIBRARY_INDEX", "fixture/records.json")
+        monkeypatch.setenv("LITERATURE_DOWNLOAD_DIR", "fixture/pdfs")
+        monkeypatch.setenv("LITERATURE_SUMMARY_DIR", "fixture/summaries")
+        index = LibraryIndex(LiteratureConfig.from_env())
+        index.add_entry("Quantum optics", ["Smith, John"], 2024, source="arxiv")
+
+        stats = get_library_statistics()
+
+        assert stats["total_entries"] == 1
+        assert stats["sources"] == {"arxiv": 1}
+        assert stats["years"] == {2024: 1}
 
     def test_generate_citation_key_no_year(self, mock_config):
         """Test citation key with no year."""

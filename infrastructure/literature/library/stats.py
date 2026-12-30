@@ -19,13 +19,12 @@ def get_library_statistics(config: Optional[LiteratureConfig] = None) -> Dict[st
     """Get comprehensive library statistics.
     
     Args:
-        config: Optional literature config (uses default if not provided).
+        config: Optional literature config. Defaults to the environment settings.
         
     Returns:
         Dictionary with comprehensive library statistics.
     """
     if config is None:
-        from infrastructure.literature.config import LiteratureConfig
         config = LiteratureConfig.from_env()
     
     library_index = LibraryIndex(config)
