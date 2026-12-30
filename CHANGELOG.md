@@ -10,6 +10,15 @@ All notable changes to this project are documented here.
 - Report missing chunks, retain the last rejected text for review and return claims and validated methods and tools from long papers. Save one quality record with the attempt count and any classification.
 - Load search settings and menu statistics from the configured library. Use the surname in `Last, First` citation keys while retaining existing index keys.
 - Reject `--keywords` and `--retry-failed` with `--meta-analysis` and correct the CLI examples.
+- Count only pages scanned by the link checker and avoid using a parent repository’s index for standalone copies.
+
+### Verification
+
+On the source commit `f0516ea282503e42d2987e4388a0b55a789ad90d`, the following checks passed in a clean checkout and a private copy of its tracked files.
+
+- In the checkout, `python -B scripts/check_docs_links.py` passed. It reported 154 Markdown files, including 10 manuscript files excluded from the relative-link scan. In the private copy, `python scripts/check_docs_links.py` also passed.
+- `python scripts/replay_manuscript_fixture.py` passed in the copy.
+- `python -m pytest -q -m 'not requires_ollama and not requires_network' --timeout=120 --cov=infrastructure --cov-report=term-missing` ran in the copy. 1,762 tests passed, two skipped and 105 were deselected. Infrastructure coverage was 55.78%. Live Ollama and network integrations were outside this run.
 
 ## [1.0.0] - 2026-12-25
 

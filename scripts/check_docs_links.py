@@ -7,18 +7,20 @@ from urllib.parse import unquote
 LINK = re.compile(r'!?\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)')
 SKIP_PARTS = {'.git', '.venv', 'node_modules', 'output', 'archive', '_template_resources'}
 def tracked(root: Path) -> list[str]:
-    try:
+    if (root / ".git").exists():
         return subprocess.check_output(['git','-C',str(root),'ls-files'], text=True).splitlines()
-    except Exception:
-        return [p.relative_to(root).as_posix() for p in root.rglob('*.md')]
+    return [p.relative_to(root).as_posix() for pattern in ('*.md', '*.markdown')
+            for p in root.rglob(pattern) if p.is_file()]
 def main() -> int:
     root = Path(__file__).resolve().parents[1]
     missing=[]
+    checked = 0
     files=[f for f in tracked(root) if f.endswith(('.md','.markdown')) and not any(part in SKIP_PARTS for part in Path(f).parts)]
     for f in files:
         if f.startswith(('docs/manuscript/', 'manuscript/')): continue
         p=root/f
-        if not p.exists(): continue
+        if not p.is_file(): continue
+        checked += 1
         text=p.read_text(encoding='utf-8',errors='replace')
         text=re.sub(r'```.*?```','',text,flags=re.S)
         text=re.sub(r'`[^`\n]*`','',text)
@@ -36,7 +38,7 @@ def main() -> int:
         for item in missing:
             print(f"  {item['page']}:{item['line']} -> {item['target']}", file=sys.stderr)
         return 1
-    print(f'OK: checked relative links in {len(files)} public Markdown files')
+    print(f'OK: checked relative links in {checked} public Markdown files')
     return 0
 if __name__=='__main__':
     raise SystemExit(main())
