@@ -14,7 +14,8 @@ export on synthetic records, then renders the [software methods manuscript](docs
 
 ## Citation
 
-This repository is archived on Zenodo. If you use this software in your research, please cite:
+For the development version, cite [CITATION.cff](CITATION.cff) and the commit
+you used. The DOI below identifies the archived software on Zenodo.
 
 **DOI:** [10.5281/zenodo.17954157](https://doi.org/10.5281/zenodo.17954157)
 

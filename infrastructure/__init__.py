@@ -9,7 +9,7 @@ Modules:
     literature: Literature search and reference management
 """
 
-__version__ = "1.0.0"
+__version__ = "2026.12.29"
 __layer__ = "infrastructure"
 
 # Import commonly-used items for convenient access

@@ -27,6 +27,12 @@ def test_count_only_scanned_pages_and_report_real_missing_links(tmp_path: Path) 
     result = check()
     assert result.returncode == 0, result.stderr
     assert "in 2 public Markdown files" in result.stdout
+    # README.md exists at the repository root, but this link means docs/README.md.
+    guide.write_text("[Wrong directory](README.md)", encoding="utf-8")
+    result = check()
+    assert result.returncode == 1
+    assert "docs/guide.markdown:1 -> README.md" in result.stderr
+
     guide.write_text("[Missing](nowhere.md)", encoding="utf-8")
     result = check()
     assert result.returncode == 1
