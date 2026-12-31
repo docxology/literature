@@ -168,6 +168,14 @@ class BiorxivSource(LiteratureSource):
             logger.debug(f"{server} keyword search error: {e}")
             return []
     
+    @staticmethod
+    def _normalize_doi(doi: str) -> str:
+        """Strip one DOI resolver prefix before either server is queried."""
+        for prefix in ("https://doi.org/", "http://doi.org/", "doi:"):
+            if doi.startswith(prefix):
+                return doi.removeprefix(prefix)
+        return doi
+
     def search_by_doi(self, doi: str) -> Optional[SearchResult]:
         """Search for a paper by DOI in bioRxiv/medRxiv.
         
@@ -180,15 +188,7 @@ class BiorxivSource(LiteratureSource):
         Returns:
             SearchResult with PDF URL if found, else None.
         """
-        # Clean DOI
-        clean_doi = doi
-        if doi.startswith("https://doi.org/"):
-            clean_doi = doi[16:]
-        elif doi.startswith("http://doi.org/"):
-            clean_doi = doi[15:]
-        elif doi.startswith("doi:"):
-            clean_doi = doi[4:]
-        
+        clean_doi = self._normalize_doi(doi)
         logger.debug(f"Searching bioRxiv/medRxiv for DOI: {clean_doi}")
         
         # Try bioRxiv first, then medRxiv

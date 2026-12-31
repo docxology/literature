@@ -16,6 +16,10 @@ Unified Python logging system with consistent formatting:
 - Decorators for function call logging
 - Integration with bash logging format
 
+To report a generated file, import `log_success` from
+`infrastructure.core.logging_utils` and pass the message you want to log.
+The module does not provide a `log_file_generated` function.
+
 ### Exceptions (`exceptions.py`)
 
 Exception hierarchy:

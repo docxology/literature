@@ -675,7 +675,6 @@ __all__ = [
     'log_progress',
     'log_stage',
     'log_substep',
-    'log_file_generated',
     # Helpers
     'format_error_with_suggestions',
     'format_duration',
