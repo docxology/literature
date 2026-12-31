@@ -5,6 +5,10 @@ All notable changes to this project are documented here.
 ## [Unreleased]
 
 ### Fixed
+- Fix #44 so Bash with `set -e` counts created, existing and failed directories
+  without exiting on the first increment. Test option 1.3 on a fresh tree, a
+  repeat run and file collisions.
+  On Python 3.12.16, `python -m pytest -q -m 'not requires_ollama and not requires_network'` passed 1,767 tests, skipped 2 and deselected 109.
 - Remove the undefined `log_file_generated` export and check every public logging name. Test four DOI formats offline, mark real arXiv and bioRxiv lookups as network-dependent and allow 60 seconds for the multi-page plot test.
   On Python 3.12.16, `python -m pytest -q -m 'not requires_ollama and not requires_network'` passed 1,764 tests, skipped 2 and deselected 109.
 - Preserve the paper body and short final spans when splitting text with or without section headings.

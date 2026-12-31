@@ -4,6 +4,14 @@ Command-line interface reference.
 
 ## Literature CLI
 
+### Create local directories
+
+Run `bash run_literature.sh --option 1.3` to prepare `data/` and its
+`pdfs/`, `summaries/`, `extracted_text/` and `output/` subdirectories.
+This option works offline and reports how many directories it created or reused.
+If an existing file blocks a directory, setup leaves the file intact, tries
+the remaining directories, reports the failure count and exits with status 1.
+
 ### Search Command
 
 ```bash

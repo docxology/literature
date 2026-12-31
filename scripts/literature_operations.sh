@@ -240,14 +240,14 @@ run_environment_create_directories() {
     for dir in "${directories[@]}"; do
         if [[ -d "$dir" ]]; then
             log_info "  ✓ $dir (already exists)"
-            ((existing++))
+            existing=$((existing + 1))
         else
             if mkdir -p "$dir" 2>/dev/null; then
                 log_success "  ✓ Created $dir"
-                ((created++))
+                created=$((created + 1))
             else
                 log_error "  ✗ Failed to create $dir"
-                ((failed++))
+                failed=$((failed + 1))
             fi
         fi
     done
@@ -1361,4 +1361,3 @@ PYTHON_EOF
         return 1
     fi
 }
-
