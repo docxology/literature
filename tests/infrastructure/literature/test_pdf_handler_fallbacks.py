@@ -200,6 +200,7 @@ class TestBiorxivSource:
         assert source.TITLE_SIMILARITY_THRESHOLD == 0.7
         assert source.BASE_URL == "https://api.biorxiv.org"
 
+    @pytest.mark.requires_network
     def test_search_by_doi_nonexistent(self, tmp_path):
         """Test search_by_doi returns None for nonexistent DOI."""
         config = LiteratureConfig(
@@ -213,6 +214,7 @@ class TestBiorxivSource:
         
         assert result is None
 
+    @pytest.mark.requires_network
     def test_get_pdf_url_nonexistent(self, tmp_path):
         """Test get_pdf_url returns None for nonexistent DOI."""
         config = LiteratureConfig(
@@ -225,6 +227,13 @@ class TestBiorxivSource:
         
         assert result is None
 
+    @pytest.mark.parametrize("prefix", ["https://doi.org/", "http://doi.org/", "doi:", ""])
+    def test_normalize_doi(self, prefix):
+        """Verify the exact DOI, including punctuation, without contacting either API."""
+        doi = "10.9999/test.A-2"
+        assert BiorxivSource._normalize_doi(prefix + doi) == doi
+
+    @pytest.mark.requires_network
     def test_doi_cleaning(self, tmp_path):
         """Test DOI cleaning for various formats."""
         config = LiteratureConfig(
