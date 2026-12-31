@@ -5,6 +5,7 @@ All notable changes to this project are documented here.
 ## [Unreleased]
 
 ### Fixed
+- Remove the undefined `log_file_generated` export from `infrastructure.core.logging_utils` so wildcard imports succeed. Verify with `python -m pytest -q -m 'not requires_ollama and not requires_network'`.
 - Preserve the paper body and short final spans when splitting text with or without section headings.
 - Refine rejected drafts in a fresh context, using source excerpts when the revision request is too large. Regeneration honors the selected settings for both single-stage and two-stage summaries.
 - Report missing chunks, retain the last rejected text for review and return claims and validated methods and tools from long papers. Save one quality record with the attempt count and any classification.

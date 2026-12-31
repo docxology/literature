@@ -39,6 +39,15 @@ from infrastructure.core.logging_utils import (
 )
 
 
+def test_public_logging_exports_resolve():
+    from infrastructure.core import logging_utils
+
+    assert "log_success" in logging_utils.__all__
+    assert "log_file_generated" not in logging_utils.__all__
+    for name in logging_utils.__all__:
+        assert hasattr(logging_utils, name), name
+
+
 class TestLogLevelConfiguration:
     """Test log level configuration from environment."""
     
