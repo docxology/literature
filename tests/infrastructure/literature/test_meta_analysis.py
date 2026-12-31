@@ -567,6 +567,7 @@ class TestGraphicalAbstract:
             # May fail if insufficient data, but should not crash
             pytest.skip(f"Graphical abstract creation failed: {e}")
     
+    @pytest.mark.timeout(60)
     def test_create_multi_page_abstract(self, aggregator, tmp_path):
         """Test multi-page graphical abstract creation."""
         try:
