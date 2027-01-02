@@ -217,7 +217,12 @@ class LiteratureReporter:
                 summary_result = summary_lookup.get(entry.citation_key)
                 
                 download_status = "success" if (download_result and download_result.success) else "failed" if download_result else "not_attempted"
-                summary_status = "success" if (summary_result and summary_result.success) else "failed" if summary_result else "skipped" if (summary_result and summary_result.skipped) else "not_attempted"
+                if summary_result is None:
+                    summary_status = "not_attempted"
+                elif summary_result.skipped:
+                    summary_status = "skipped"
+                else:
+                    summary_status = "success" if summary_result.success else "failed"
                 
                 writer.writerow([
                     entry.citation_key,

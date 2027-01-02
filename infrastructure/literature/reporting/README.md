@@ -20,7 +20,9 @@ reporter.generate_workflow_report(workflow_result, format="all")
 - Multiple export formats (JSON, CSV, HTML)
 - Workflow statistics
 - Paper metadata export
-- Summary reports
+- Summary reports. The CSV `Summary Status` column distinguishes `skipped`
+  for reused summaries, `success` for new summaries, `failed` for failed
+  attempts, and `not_attempted` for papers without a result.
 
 ## See Also
 

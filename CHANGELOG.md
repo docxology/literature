@@ -5,6 +5,7 @@ All notable changes to this project are documented here.
 ## [Unreleased]
 
 ### Fixed
+- Label reused summaries as skipped in workflow CSV reports.
 - Fix #44 so Bash with `set -e` counts created, existing and failed directories
   without exiting on the first increment. Test option 1.3 on a fresh tree, a
   repeat run and file collisions.
