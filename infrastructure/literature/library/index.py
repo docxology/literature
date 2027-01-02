@@ -497,6 +497,16 @@ class LibraryIndex:
                 context={"path": str(export_path)}
             )
 
+    def _pdf_is_present(self, pdf_path: Optional[str]) -> bool:
+        """Check a stored PDF path with the configured download fallback."""
+        if not pdf_path:
+            return False
+        path = Path(pdf_path)
+        return path.exists() or (
+            not path.is_absolute()
+            and (Path(self.config.download_dir) / path.name).exists()
+        )
+
     def get_stats(self) -> Dict[str, Any]:
         """Get comprehensive library statistics.
         
@@ -541,14 +551,8 @@ class LibraryIndex:
                 years[entry.year] = years.get(entry.year, 0) + 1
             
             # Count downloads
-            if entry.pdf_path:
-                pdf_path = Path(entry.pdf_path)
-                if not pdf_path.is_absolute() and not pdf_path.exists():
-                    fallback = Path(self.config.download_dir) / pdf_path.name
-                    if fallback.exists():
-                        pdf_path = fallback
-                if pdf_path.exists():
-                    downloaded += 1
+            if self._pdf_is_present(entry.pdf_path):
+                downloaded += 1
             
             # Count summaries
             if entry.citation_key in summary_files:
@@ -620,18 +624,9 @@ class LibraryIndex:
         Returns:
             List of LibraryEntry objects that are missing PDF files.
         """
-        entries_without_pdf = []
-        for entry in self._entries.values():
-            if not entry.pdf_path:
-                entries_without_pdf.append(entry)
-            else:
-                # PDF paths in library are stored relative to project root
-                # Always resolve relative to project root
-                pdf_path = Path(entry.pdf_path)
-                if not pdf_path.exists():
-                    entries_without_pdf.append(entry)
-
-        return entries_without_pdf
+        return [
+            entry for entry in self._entries.values() if not self._pdf_is_present(entry.pdf_path)
+        ]
 
     def remove_entries_without_pdf(self) -> int:
         """Remove all entries that do not have PDF files.
