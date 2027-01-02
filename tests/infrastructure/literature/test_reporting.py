@@ -1,6 +1,7 @@
 """Tests for reporting module."""
 from __future__ import annotations
 
+import csv
 import json
 from pathlib import Path
 from unittest.mock import Mock
@@ -9,6 +10,7 @@ import pytest
 
 from infrastructure.literature.library.index import LibraryEntry
 from infrastructure.literature.reporting.reporter import LiteratureReporter
+from infrastructure.literature.summarization.models import SummarizationResult
 from infrastructure.literature.workflow.workflow import WorkflowResult
 
 
@@ -128,6 +130,33 @@ class TestLiteratureReporter:
         except (AttributeError, KeyError) as e:
             # Skip if CSV generation has issues with empty results
             pytest.skip(f"CSV generation may have issues with empty results: {e}")
+
+    def test_csv_distinguishes_reused_summaries_from_generated_summaries(self, reporter):
+        entries = [
+            LibraryEntry(citation_key=key, title=f"Synthetic paper {key}", authors=[])
+            for key in ("reused", "generated", "failed", "missing")
+        ]
+        workflow = WorkflowResult(
+            keywords=["fixture"],
+            papers_found=len(entries),
+            summarization_results=[
+                SummarizationResult(citation_key="reused", success=True, skipped=True),
+                SummarizationResult(citation_key="generated", success=True),
+                SummarizationResult(citation_key="failed", success=False, error="Fixture failure"),
+            ],
+        )
+
+        report = reporter.generate_workflow_report(workflow, library_entries=entries, format="csv")
+        with report.open(newline="", encoding="utf-8") as handle:
+            rows = {row["Citation Key"]: row for row in csv.DictReader(handle)}
+
+        assert {key: row["Summary Status"] for key, row in rows.items()} == {
+            "reused": "skipped",
+            "generated": "success",
+            "failed": "failed",
+            "missing": "not_attempted",
+        }
+        assert rows["failed"]["Error"] == "Fixture failure"
 
     def test_generate_workflow_report_html(
         self, reporter, sample_workflow_result, sample_library_entries
