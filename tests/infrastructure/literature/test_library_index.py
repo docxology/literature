@@ -491,16 +491,23 @@ class TestLibraryIndex:
             index.add_entry(title="Paper 3", authors=["C"], year=2024, source="semanticscholar")
             
             # Add PDF path to one and create the actual file
-            key = list(index._entries.keys())[0]
+            key, missing_relative_key, missing_absolute_key = index._entries
             pdf_path = pdf_dir / "test.pdf"
             pdf_path.write_text("fake pdf content")
-            # Update with relative path - get_stats will resolve it relative to literature/
             index.update_pdf_path(key, "pdfs/test.pdf")
+            index.update_pdf_path(missing_relative_key, "pdfs/missing.pdf")
+            index.update_pdf_path(
+                missing_absolute_key, str(tmp_path / "old-project" / "test.pdf")
+            )
             
             stats = index.get_stats()
             
             assert stats["total_entries"] == 3
             assert stats["downloaded_pdfs"] == 1
+            assert {entry.citation_key for entry in index.get_entries_without_pdf()} == {
+                missing_relative_key,
+                missing_absolute_key,
+            }
             assert stats["sources"]["arxiv"] == 2
             assert stats["sources"]["semanticscholar"] == 1
             assert stats["years"][2024] == 2
